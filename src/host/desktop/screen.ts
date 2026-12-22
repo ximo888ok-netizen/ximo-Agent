@@ -91,7 +91,8 @@ export class ScreenCapture {
       const name = `shot-${Date.now()}.png`
       const file = `${this.shotsDir}/${name}`
       await this.run('bash', ['-c', `mkdir -p ${this.shotsDir}`], 5000)
-      await this.run('import', ['-window', 'root', file], 8000)
+      // 优先轻量 scrot（<2MB，适配极简 ximo-OS 镜像），回退 ImageMagick import 与 ffmpeg 单帧抓取
+      await this.captureFrame(file)
       const base64 = (await this.run('base64', ['-w0', file], 8000)).trim()
       if (!base64) return null
       // 顺手清理 24h 前的旧截图（失败不影响本次返回）
@@ -105,5 +106,22 @@ export class ScreenCapture {
   /** 拉起后的上游流地址 — server 代理管道的数据源 */
   get upstreamUrl(): string {
     return `http://127.0.0.1:${SCREEN_STREAM_PORT}/stream`
+  }
+
+  /** 多后端单帧截屏：优先 scrot（零 ImageMagick 依赖），回退 import / ffmpeg */
+  private async captureFrame(file: string): Promise<void> {
+    try {
+      await this.run('scrot', ['-o', file], 8000)
+      return
+    } catch { /* scrot 不可用 → 回退 import */ }
+    try {
+      await this.run('import', ['-window', 'root', file], 8000)
+      return
+    } catch { /* import 不可用 → 回退 ffmpeg 单帧 */ }
+    const { width, height } = await this.displaySize()
+    await this.run('ffmpeg', [
+      '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`,
+      '-i', this.deps.display, '-frames:v', '1', file,
+    ], 10_000)
   }
 }

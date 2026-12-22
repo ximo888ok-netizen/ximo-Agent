@@ -1,13 +1,14 @@
 # Ximo-Agent
 
-> **DeepSeek-V4 驱动的全能 AI Agent 桌面工作台**  
-> 办公 / 编程 / 设计 三模式 · 内嵌完整工具系统 · 技能录制与回放 · MCP 协议扩展 · 254 位 AI 专家  
+> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.0`  
+> 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 原生并行工具与长程 Computer Use · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0 · 110+ 模型品牌 Logo · 254 位 AI 专家  
 > 基于 Electron 33 + React 18 + TypeScript
 
 ---
 
 ## 目录
 
+- [v1.5.0 更新亮点](#v150-更新亮点)
 - [界面预览](#界面预览)
 - [安装](#安装)
 - [快速开始](#快速开始)
@@ -26,6 +27,7 @@
 - [权限与安全](#权限与安全)
 - [GPU 硬件加速](#gpu-硬件加速)
 - [更新机制](#更新机制)
+- [更新日志](#更新日志)
 - [技术栈](#技术栈)
 - [目录结构](#目录结构)
 - [开发命令](#开发命令)
@@ -34,25 +36,75 @@
 
 ---
 
+## v1.5.0 更新亮点
+
+> 本版本围绕「更强的模型适配、更安全的电脑操控、更扎实的底层稳定性、更精致的界面」四条主线全面升级（相较 v1.3.2）。
+
+### 模型与 Agent 引擎
+
+- **DeepSeek-V4.1-Flash-1214 深度适配**：原生并行工具调用 + 原生多模态实时画面帧 + 长程 Computer Use；`ComputerUseGuard` 防止长程操控停滞死循环。
+- **冲突安全并行调度**：同轮并发工具调用按泳道调度——只读工具完全并行，GUI / 浏览器进入 `gui` 串行泳道，Git 走 `git` 泳道，终端按 `cwd` 分组，文件写入按路径分组，防止竞态丢改。
+- **自适应思考强度**：按任务难度与操控阶段逐轮调节推理强度，并同步调节虚拟光标移动速度；设置中可关闭。
+- **持续模式（Persistent Mode）**：自治预算拉长至 80 轮 × 16 批续跑；模型准备收尾时自动触发「质疑 → 实测验证 → 修复」自主复核闭环（最多 4 轮），验证通过后才休眠，仍严格遵守当前沙箱与审批策略。
+- **智能路由与容灾**：涉密关键词自动路由至本地端侧模型；深度架构/规划任务升档 V4 Pro，桌面/巡检类任务下沉 V4.1-Flash；429/5xx/超时触发 60s 熔断并自动切换已配置的备胎服务商。
+- **第三方 API 兼容增强**：兼容 `reasoning` 字段、末尾独立 `usage` 帧；服务商缺失 usage 时本地估算兜底（标注 `estimated`）；不支持 `stream_options` / `reasoning_effort` 的中转站自动降级重试；首字 90s / 流式 60s 空闲看门狗。
+
+### 电脑操控
+
+- **全屏泛光与独立虚拟光标 Overlay**：操控电脑时屏幕四边呈现泛光、独立虚拟光标带点击波纹与动作胶囊，窗口点击穿透且被截屏排除，不干扰模型看图。
+- **独立应用隔离舱（App Isolation）**：将微信、千牛、WPS、钉钉、飞书等国产 Windows 软件单独接管到后台（`PrintWindow` 截图 + `PostMessage` / UIA 后台投递），**不抢屏幕、不移动物理鼠标、不切走前台窗口**；`computer_use` 新增 `isolated_*` 系列动作，应用退出时自动归还窗口。
+- **电脑历史记录**：可选的屏幕活动时间线（仅窗口标题与文本大纲，不截图），内置密码管理器/无痕窗口隐私红线，支持包含/排除应用与域名规则，近期活动可注入对话上下文。
+- **WSL 桌面协议收敛**：WSL 隔离桌面统一走 agent-hostd DesktopBus 持久化 WebSocket 协议，未部署时诚实降级回 CLI。
+
+### 记忆、知识与技能
+
+- **四层记忆湖（Memory Lake）**：identity / preferences / context / lessons 四层治理，语义冲突自动合并、时间衰减 + 命中频次加权召回。
+- **混合检索（Hybrid RAG）**：BM25 × 端侧 256 维语义向量 RRF 融合，零外发；支持把本地目录**只读挂载**为知识来源并按 mtime 增量索引。
+- **MCP 2.0**：Streamable HTTP 传输（自动维护 `Mcp-Session-Id`、兼容 SSE 响应）、Resources / Prompts、工具超阈值时的渐进式发现（`mcp_discover`）。
+- **混合自愈技能**：录制会话可编译为「API 直调 → 参数化 DOM 回放 → V4.1-Flash 视觉自愈」三级降级执行的 `SKILL.md`。
+
+### 界面与体验
+
+- **110+ 模型品牌 Logo**：基于 `@lobehub/icons-static-svg` 本地打包，按模型 ID（兼容 OpenRouter / 硅基流动 / OneAPI 等带组织前缀的命名）智能识别品牌，未知模型回退到服务商 Logo；单色图标自动适配深色主题。覆盖模型选择器、标题栏、欢迎页、对话署名与设置页。
+- **统一浮层画布**：左侧栏 / 主对话 / 右侧栏统一为同一套柔和悬浮画布，去除 3D 浮雕渐变；输入框工具栏单行基线对齐，下拉面板内置与第三方模型统一双行卡片。
+- **对话事件流修复**：修复推理内容重复渲染、重复 `toolCallId` 双行渲染与工具卡片卡在「执行中」。
+
+### 稳定性与安全（全功能深度审查）
+
+- **终端**：解析 PowerShell / `taskkill` 绝对路径并在启动前校验 `cwd`（修复 `spawn powershell.exe ENOENT`）；放行安全只读 PowerShell cmdlet，并加固破坏性命令拦截。
+- **文件工具**：修复 `file_list` glob 返回 `[object Object]`、目录不存在静默成功；兼容 GBK 等多编码读取与 CRLF 编辑；`multi_edit` / `move_file` / `file_delete` 补齐写入白名单校验。
+- **网络与安全**：`web_fetch` 重定向后二次 SSRF 校验与 25s 超时；修复 `fd.io` 等合法域名被 IPv6 规则误杀；Windows 路径大小写写保护。
+- **持久化**：设置与会话改为原子写入（临时文件 + rename，含 Windows 文件锁重试）；退出前同步落盘并归还隔离窗口、释放 MCP 子进程。
+- **知识库**：修复 Orama 更新后丢失文档 ID 导致的幽灵文档，修复并发初始化竞态。
+- **Host 守护进程**：修复 worker 退出后 IPC 写入异常、画面流断连泄漏。
+
+---
+
 ## 界面预览
 
 ### 办公模式 · 浅色主题
 
-![办公模式浅色主题：三模式顶栏切换、左侧任务与能力导航、推理档位标尺](docs/images/office-light.png)
+![办公模式浅色主题：三模式顶栏、左侧任务与能力入口、悬浮输入框与快捷卡片](docs/images/office-light.png)
 
-顶部 `Work / +Code / Design` 三模式一键切换（`Ctrl+1/2/3`）；左侧栏分「上下文 / 能力 / 办公模式·任务」三组，记忆、知识库、专家库、MCP 服务器、技能数量实时显示徽标；输入框集成附件、@提及、专家、标准、联网、自动审批等芯片，右侧「推理」标尺支持 **关闭 / 低 / 中 / 高 / 超高** 五档拖动调节。
+顶部 `Work / +Code / Design` 三模式一键切换（`Ctrl+1/2/3`）；左侧栏包含新建任务、能力入口（记忆、知识库、MCP、技能、Agent、电脑操控）与「办公模式·任务」列表；输入框集成附件、@提及、提示词增强、选项、自动审批、模型选择与持续模式开关，下方提供「Agent 隔离桌面 / 深度联网调研 / 技能与操作录制」三个快捷入口。
 
-### 办公模式 · 深色主题与自定义背景
+### 持续模式 · 推理档位
 
-![办公模式深色主题：暗色玻璃拟态界面与自定义背景图](docs/images/office-dark.png)
+![办公模式浅色主题：持续模式浮层，支持关闭 / 低 / 中 / 高 / 超高 / 持续六档](docs/images/office-light-persistent.png)
 
-同一套界面在深色模式下自动切换为玻璃拟态（backdrop-blur + 半透明分层），支持导入任意图片/视频作为全局背景，配合可调的不透明度、模糊半径与缩放模式；主题变量、强调色、圆角、阴影、动效均可在设置面板的主题编辑器中实时调整，无需重启。
+点击输入框右侧的「持续」开关打开推理档位浮层，支持 **关闭 / 低 / 中 / 高 / 超高 / 持续** 六档切换；持续模式提供自主验证闭环，适合需要长程自治与多轮自我校验的任务。
 
-### Agent 桌面（WSL 隔离环境）
+### 办公模式 · 深色主题
 
-![Agent 桌面：右侧面板内实时显示 WSL 中的 Linux 图形桌面与启动日志](docs/images/agent-desktop.png)
+![办公模式深色主题：暗色界面与统一悬浮画布](docs/images/office-dark.png)
 
-右侧「概览 / Agent 桌面」标签页内嵌实时桌面画面：Agent 在 **WSL2 + Xvfb** 构建的隔离 Linux 桌面中自主操作（xdotool 点击输入、import 截屏、ffmpeg 画面流），底部滚动显示启动与状态日志，可在专用输入框单独「给桌面 Agent 下达任务」，与主会话互不干扰。默认分辨率 1280x800，桌面假死自动重启重试。
+同一套界面在深色模式下自动切换为暗色主题，支持导入任意图片/视频作为全局背景，配合可调的不透明度、模糊半径与缩放模式；主题变量、强调色、圆角、阴影、动效均可在设置面板的主题编辑器中实时调整，无需重启。
+
+### 模型选择器
+
+![办公模式深色主题：模型选择浮层，按服务商分组展示内置 DeepSeek 与自定义服务商模型](docs/images/office-dark-models.png)
+
+模型选择浮层按服务商分组展示：内置 DeepSeek 提供 **DeepSeek V4 Pro**（旗舰版 · 深度推理 · 1M 上下文）与 **DeepSeek Flash**（V4.1-1214 · 并行工具 · Computer Use）；自定义服务商（图中为 `111`）展示其拉取的模型列表，并统一显示品牌 Logo、描述与上下文信息。
 
 ---
 
@@ -70,7 +122,7 @@
 ## 快速开始
 
 1. 启动应用后，进入**设置**（`Ctrl+,`）配置 API Key
-2. 默认连接 DeepSeek API，支持 `deepseek-v4-pro` 和 `deepseek-flash` 两种模型（后者为原生多模态）
+2. 默认连接 DeepSeek API，内置 `deepseek-v4-pro` 与 `deepseek-flash`（V4.1-1214，原生多模态 / 并行工具 / Computer Use）两种模型；也可在设置 → API 添加任意 OpenAI 兼容第三方服务商（OpenRouter / 硅基流动 / 火山 / 百炼 / Ollama 等），并自动拉取模型列表与品牌 Logo
 3. 使用 `Ctrl+1`（办公）、`Ctrl+2`（编程）、`Ctrl+3`（设计）切换模式
 4. 在底部输入框输入需求，Agent 自动调用工具完成任务
 
@@ -467,7 +519,7 @@ Agnes 2.5 Flash 视觉模型（Agent 的"眼睛"）：
 ## MCP 协议支持
 
 支持挂载外部 MCP 服务器扩展工具能力：
-- **传输方式**：stdio（本地进程）、SSE（Server-Sent Events）、HTTP
+- **传输方式**：stdio（本地进程）、Streamable HTTP（MCP 2.0，维护 `Mcp-Session-Id`，兼容 SSE 响应）
 - **配置格式兼容**：Cursor / Claude Code / Cline / Windsurf 等主流客户端
 - **配置持久化**：存储于 `%APPDATA%/ximo-agent/mcp-config.json`
 - **按需加载**：MCP 工具动态注册到 toolRegistry
@@ -555,7 +607,8 @@ Windows 上强制启用 GPU 硬件加速（可在设置中关闭）：
 | 桌面壳 | Electron 33 · electron-vite |
 | 主进程 | TypeScript (Node.js) |
 | 渲染层 | React 18 · Zustand · Tailwind CSS 3 |
-| AI | 自实现 DeepSeek 客户端 + 本地 BPE tokenizer · 多服务商支持 |
+| AI | 自实现 DeepSeek 客户端 + 本地 BPE tokenizer · 多服务商支持 · 智能路由与容灾 |
+| 模型品牌 | @lobehub/icons-static-svg（110+ 官方矢量 Logo，本地打包） |
 | 检索 | @orama/orama（知识库 BM25 全文检索） |
 | 浏览器自动化 | Playwright |
 | 录屏回放 | rrweb · rrweb-player |
@@ -785,6 +838,23 @@ npm run download-whisper   # 下载本地语音识别模型
 - 构建：`electron.vite.config.ts` 中 `copyStaticAssets` 负责复制非 JS 资源（Design 资产 + tokenizer 词表）
 - 安全：`contextIsolation: true` + `nodeIntegration: false` + 外部链接白名单
 - 系统保险：`uncaughtException` / `unhandledRejection` 全局捕获，渲染进程崩溃自动 reload
+
+---
+
+## 更新日志
+
+### v1.5.0（2026-12）
+
+- **新增**：DeepSeek-V4.1-Flash-1214 原生并行工具 / 多模态画面帧 / 长程 Computer Use；自适应思考强度；持续模式；智能路由与服务商容灾。
+- **新增**：全屏泛光 + 独立虚拟光标 Overlay；独立应用隔离舱（国产软件后台操控，不抢屏）；电脑历史记录；WSL DesktopBus 协议收敛。
+- **新增**：四层记忆湖与 BM25 × 语义向量混合检索；本地目录只读挂载；MCP 2.0 Streamable HTTP 与渐进式工具发现；混合自愈技能编译与三级降级执行。
+- **新增**：110+ 模型 / 服务商品牌 Logo，覆盖模型选择器、标题栏、欢迎页、对话署名与设置页。
+- **优化**：全界面统一悬浮画布风格，去 3D 浮雕；输入框工具栏单行对齐；模型选择面板统一双行卡片；第三方 API 的上下文、输入输出与 tok/s 统计修复。
+- **修复**：终端 PowerShell ENOENT 与白名单误杀、`file_list` 输出异常、编码/CRLF 兼容、写入保护缺口、SSRF 重定向绕过、知识库幽灵文档、对话事件流重复渲染、配置与会话原子写入、退出落盘等数十项问题。
+
+### v1.3.2
+
+- 三模式工作台、Agent 系统与定时任务、技能录制与导入、AI 专家库、MCP 客户端与 Checkpoint 系统等基础能力。
 
 ---
 

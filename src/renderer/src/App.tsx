@@ -25,6 +25,7 @@ const KnowledgePanel = lazy(() => import('./components/panels/KnowledgePanel').t
 const McpPanel = lazy(() => import('./components/panels/McpPanel').then(m => ({ default: m.McpPanel })))
 const SkillPanel = lazy(() => import('./components/panels/SkillPanel').then(m => ({ default: m.SkillPanel })))
 const AgentSystemPanel = lazy(() => import('./components/panels/AgentSystemPanel').then(m => ({ default: m.AgentSystemPanel })))
+const ComputerCenterModal = lazy(() => import('./components/panels/ComputerCenterModal').then(m => ({ default: m.ComputerCenterModal })))
 const PlanSpecDialog = lazy(() => import('./components/panels/PlanSpecDialog').then(m => ({ default: m.PlanSpecDialog })))
 const TokenStatsModal = lazy(() => import('./components/panels/TokenStatsModal').then(m => ({ default: m.TokenStatsModal })))
 
@@ -74,7 +75,7 @@ export default function App(): React.ReactElement {
   }, [animationDone, loaded, settings, showStartupAnimation])
 
   // ---- 侧栏拖拽宽度 ----
-  const [leftWidth, setLeftWidth] = useState(240)
+  const [leftWidth, setLeftWidth] = useState(252)
   const [rightWidth, setRightWidth] = useState(280)
   // 窄窗口降级要在 resize 回调里读到最新宽度（effect 只注册一次，不能闭包捕获初值）
   const leftWidthRef = useRef(leftWidth)
@@ -130,32 +131,29 @@ export default function App(): React.ReactElement {
 
   // 切换模式时不再自动展开右栏 —— 三模式统一默认收起，需要时用右上角按钮 / Ctrl+B 展开
 
-  // 主界面内容
+  // 主界面内容 — Arc / Linear 沉底托盘 + 悬浮圆角主画布架构
   const mainContent = (loaded && settings) ? (
-    <div className="relative flex h-full flex-col overflow-hidden bg-bg-base">
-      {/* 极光环境光背景 */}
-      <div className="ambient-stage" aria-hidden="true">
-        <div className="ambient-orb ambient-orb-1" />
-        <div className="ambient-orb ambient-orb-2" />
-        <div className="ambient-orb ambient-orb-3" />
-      </div>
+    <div className="app-chassis relative flex h-full flex-col overflow-hidden">
+      {/* 极光环境光占位（已退役） */}
+      <div className="ambient-stage" aria-hidden="true" />
 
       <TitleBar />
 
-      {/* 主体区域：左侧边栏 + 主内容区 + 右侧辅助栏 */}
-      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        <div style={{ width: `${leftWidth}px`, flexShrink: 0 }} className="h-full">
+      {/* 主体区域：左右与主对话框采用统一悬浮白瓷画布，消除材质割裂感 */}
+      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden pl-2 pb-2 pr-2">
+        <div style={{ width: `${leftWidth}px`, flexShrink: 0 }} className="workstage-sheet h-full">
           <Sidebar />
         </div>
         <ResizableDivider
           side="left"
           width={leftWidth}
-          minWidth={180}
-          maxWidth={480}
+          minWidth={196}
+          maxWidth={420}
           onResize={setLeftWidth}
         />
 
-        <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hasMessages ? '' : 'justify-center'}`}>
+        {/* 悬浮独立主画布（Workstage Sheet） */}
+        <main className={`workstage-sheet flex min-h-0 min-w-0 flex-1 flex-col ${hasMessages ? '' : 'justify-center'}`}>
           <div className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${hasMessages ? 'flex-1' : 'shrink-0'}`}>
             <Suspense fallback={null}>
               {currentMode === 'office' && <OfficeLayout />}
@@ -166,16 +164,17 @@ export default function App(): React.ReactElement {
           <Suspense fallback={null}>
             <GlobalChatInput emptyState={!hasMessages} />
           </Suspense>
-        </div>
+        </main>
 
         {rightPanelHidden ? (
-          /* 收起态 — 保留 24px 窄条作为展开入口，避免用户找不到如何唤回 */
-          <button aria-label="展开右侧栏 (Ctrl+B)"
+          /* 极简悬浮唤出条 — 仅在 hover 时显现，平时几乎隐形 */
+          <button
+            aria-label="展开右侧栏 (Ctrl+B)"
             onClick={expandRightPanel}
             title="展开右侧栏 (Ctrl+B)"
-            className="group flex h-full w-6 shrink-0 flex-col items-center justify-center border-l border-border-subtle glass-bar text-text-muted transition-colors hover:text-accent active:scale-[0.97]"
+            className="group ml-1 flex h-full w-4 shrink-0 items-center justify-center rounded-card text-text-muted/60 transition-colors hover:bg-bg-hover hover:text-text-primary"
           >
-            <ChevronLeft size={13} className="transition-transform duration-fast group-hover:-translate-x-0.5" />
+            <ChevronLeft size={12} className="transition-transform duration-fast group-hover:-translate-x-0.5" />
           </button>
         ) : (
           <>
@@ -190,7 +189,7 @@ export default function App(): React.ReactElement {
               onCollapseClick={browserOpen || desktopOpen ? undefined : collapseRightPanel}
               collapseTitle="收起右侧栏 (Ctrl+B)"
             />
-            <div style={{ width: `${rightWidth}px`, flexShrink: 0 }} className="h-full">
+            <div style={{ width: `${rightWidth}px`, flexShrink: 0 }} className="workstage-sheet h-full">
               <RightSidebar />
             </div>
           </>
@@ -205,6 +204,7 @@ export default function App(): React.ReactElement {
       <Suspense fallback={null}><McpPanel /></Suspense>
       <Suspense fallback={null}><SkillPanel /></Suspense>
       <Suspense fallback={null}><AgentSystemPanel /></Suspense>
+      <Suspense fallback={null}><ComputerCenterModal /></Suspense>
       <Suspense fallback={null}><PlanSpecDialog /></Suspense>
       <ConfirmDialog
         open={confirmState !== null}

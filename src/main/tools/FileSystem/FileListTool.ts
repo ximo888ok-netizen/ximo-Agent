@@ -63,13 +63,24 @@ export class FileListTool implements Tool {
     onChunk?.({ toolStatus: 'calling', toolName: 'file_list' })
 
     try {
+      // 显式校验目标目录存在且为目录，避免静默返回"空目录"误导 Agent
+      let rootStat
+      try {
+        rootStat = await stat(normalized)
+      } catch {
+        return this.error(toolCall.id, `目录不存在或无法访问：${normalized}`)
+      }
+      if (!rootStat.isDirectory()) {
+        return this.error(toolCall.id, `路径不是目录（是文件）：${normalized}`)
+      }
+
       let entries: FileEntry[]
 
       if (pattern === '*' || pattern === '**/*') {
         // 简单递归列出
         entries = await this.walkDir(normalized, maxDepth, 0, signal)
       } else {
-        // 使用 fast-glob
+        // 使用 fast-glob（stats: true 返回 Entry 对象 { path, stats }，不能用 m.toString()）
         const fg = (await import('fast-glob')).default
         const matches = await fg(pattern, {
           cwd: normalized,
@@ -77,14 +88,17 @@ export class FileListTool implements Tool {
           onlyFiles: false,
           deep: maxDepth,
           absolute: true,
-          stats: true
+          stats: true,
+          ignore: pattern.includes('node_modules') ? [] : ['**/node_modules/**', '**/.git/**']
         })
 
         entries = matches.map((m) => {
-          const s = (m as unknown as { stats?: { isDirectory: () => boolean; size: number; mtime: Date } }).stats
+          const entry = m as unknown as string | { path: string; stats?: { isDirectory: () => boolean; size: number; mtime: Date } }
+          const entryPath = typeof entry === 'string' ? entry : entry.path
+          const s = typeof entry === 'string' ? undefined : entry.stats
           return {
-            name: relative(normalized, m.toString()),
-            path: m.toString(),
+            name: relative(normalized, entryPath),
+            path: entryPath,
             type: s?.isDirectory() ? 'directory' : 'file',
             size: s?.size || 0,
             mtime: s?.mtime || new Date()
@@ -171,7 +185,7 @@ export class FileListTool implements Tool {
             size: s.size,
             mtime: s.mtime
           })
-          if (s.isDirectory() && currentDepth + 1 < maxDepth) {
+          if (s.isDirectory() && currentDepth + 1 < maxDepth && name !== 'node_modules' && name !== '.git') {
             const children = await this.walkDir(fullPath, maxDepth, currentDepth + 1, signal)
             results.push(...children.map((c) => ({ ...c, name: join(name, c.name) })))
           }

@@ -2,15 +2,16 @@ import { useEffect, useState, useRef } from 'react'
 import { useStore } from '@renderer/store/useStore'
 import { SessionTokenStats } from './shared/SessionTokenStats'
 import { MODE_PLACEHOLDERS } from './chat-input/constants'
-import { ExpertPicker } from './chat-input/ExpertPicker'
 import { StylePicker } from './chat-input/StylePicker'
 import { ComponentPicker } from './chat-input/ComponentPicker'
 import { ChatChips } from './chat-input/ChatChips'
 import { FileMentionMenu } from './chat-input/FileMentionMenu'
 import { ChatInputActions } from './chat-input/ChatInputActions'
 import { ModeToolbars } from './chat-input/ModeToolbars'
+import { EmptyStarterCards } from './shared/EmptyStarterCards'
 import { useChatActions, type SlashCommandEntry } from './chat-input/useChatActions'
 import { useEnhancePrompt } from './chat-input/useEnhancePrompt'
+import { PersistentStatusPill } from './chat-input/PersistentStatusPill'
 
 export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }): React.ReactElement {
   const sendMessage = useStore((s) => s.sendMessage)
@@ -88,9 +89,9 @@ export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }
   const placeholder = MODE_PLACEHOLDERS[currentMode]
 
   return (
-    <div className={`relative z-10 px-4 ${emptyState ? 'pb-0 pt-4' : 'pb-3 pt-2'}`}>
-      {/* 空态下输入框与会话区英雄块同宽（max-w-2xl），否则 896px 的宽条会显得又长又扁 */}
-      <div className={`mx-auto ${emptyState ? 'max-w-2xl' : 'max-w-4xl'}`}>
+    <div className={`relative z-10 px-5 ${emptyState ? 'pb-0 pt-4' : 'pb-3.5 pt-2.5'}`}>
+      {/* 空态下输入框与引导卡片保持居中聚焦宽度，同时留足单行工具栏呼吸空间（避免设计模式/长模型名换行） */}
+      <div className={`mx-auto ${emptyState ? 'max-w-[740px]' : 'max-w-4xl'}`}>
         <ChatChips
           attachedFiles={attachedFiles}
           onRemoveFile={removeAttachedFile}
@@ -106,33 +107,28 @@ export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }
           onClearSlashCmd={() => setActiveSlashCmd(null)}
         />
 
+        <PersistentStatusPill />
+
         <div
-          className={`rounded-panel border glass-bar transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-base ease-out-quart ${
-            isStreaming ? 'beam-border border-accent/20'
-              : isDragOver ? 'border-accent border-2'
-                // 聚焦态刻意**不用强调色**，只做中性边框的深浅变化。
-                // 之前这里写 focus-within:border-accent/40，textarea 上又挂了 .focus-ring
-                // （2px 描边 + 2px 偏移，正好压在面板边缘上），两者叠加成了一圈很显眼的
-                // 蓝色光框 —— 而这个容器本来就很大，光框的视觉重量远超它提供的信息量。
-                // 大输入框的焦点指示由光标承担，这里只留一层克制的边框响应。
-                : 'border-border-subtle hover:border-border focus-within:border-border'
+          className={`composer-dock transition-[border-color,box-shadow] duration-fast ease-out-quart ${
+            isStreaming
+              ? 'beam-border border-accent/35'
+              : isDragOver
+                ? 'border-accent ring-2 ring-accent/20'
+                : ''
           }`}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {/* 不加 .focus-ring —— 焦点指示由外层容器的边框变化 + 光标承担。
-              textarea 上必须显式压掉 base.css 的全局 :focus-visible 兜底，
-              否则它仍会在四周画一圈 2px 描边（那正是要去掉的"光框"）。
-              这是"有替代的抑制"，不是把焦点可见性整个关掉。 */}
           <textarea
             ref={textareaRef}
             value={text}
             onChange={(e) => { setText(e.target.value); clearOriginal() }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
-            rows={1}
-            className="no-drag w-full resize-none bg-transparent px-4 pt-3 pb-1 text-body text-text-primary placeholder:text-text-muted focus:outline-none"
+            rows={emptyState ? 2 : 1}
+            className="no-drag min-h-[52px] w-full resize-none bg-transparent px-4 pt-4 pb-2 text-[15px] leading-relaxed text-text-primary placeholder:text-text-muted focus:outline-none"
             style={{ maxHeight: '180px' }}
           />
 
@@ -179,14 +175,12 @@ export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }
             onUndoEnhance={handleUndoEnhance}
             canUndo={originalText !== null}
           >
-            {currentMode === 'design' ? (<><StylePicker /><ComponentPicker /></>) : (<ExpertPicker />)}
+            {currentMode === 'design' ? (<><StylePicker /><ComponentPicker /></>) : null}
           </ChatInputActions>
         </div>
 
-        <SessionTokenStats conversation={conversation} />
-
         {showSlashMenu && (
-          <div className="glass-strong mt-2 rounded-panel border border-border p-1.5 shadow-glass animate-scale-in">
+          <div className="popover-menu mt-2 p-1.5 animate-scale-in">
             {/* 内置命令 */}
             {slashCommands.filter((c) => !c.skillId).map(({ cmd, label, systemHint }) => (
               <button
@@ -220,15 +214,27 @@ export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }
           </div>
         )}
 
-        <div className="mt-1.5">
+        {/* 底部统一单行状态栏：左侧项目/快捷指令 + 右侧上下文与速率遥测 */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1.5 pt-2.5 empty:hidden">
           <ModeToolbars
             currentMode={currentMode}
             projectPath={projectPath}
             onOpenProject={openProject}
             onClearProject={() => setProjectPath('')}
             onSlashCommand={handleSlashCommand}
+            emptyState={emptyState}
           />
+          <SessionTokenStats conversation={conversation} />
         </div>
+
+        {emptyState && (
+          <EmptyStarterCards
+            currentMode={currentMode}
+            projectPath={projectPath}
+            onSlashCommand={handleSlashCommand}
+            onFocusInput={() => textareaRef.current?.focus()}
+          />
+        )}
       </div>
     </div>
   )

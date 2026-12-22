@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { resolve, normalize } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
+import { checkWriteAccess } from '@main/security-guard'
 
 /**
  * FileDeleteTool — 删除文件或目录
@@ -43,6 +44,12 @@ export class FileDeleteTool implements Tool {
     }
 
     const normalized = normalize(resolve(filePath))
+
+    // 写入保护 — 禁止删除允许写入目录之外的文件/目录
+    const writeCheck = checkWriteAccess(normalized)
+    if (!writeCheck.allowed) {
+      return this.error(toolCall.id, writeCheck.reason || '删除被拒绝：路径不在允许范围内')
+    }
 
     if (!existsSync(normalized)) {
       return this.error(toolCall.id, `文件不存在：${normalized}`)

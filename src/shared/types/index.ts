@@ -18,7 +18,8 @@ export type {
 } from './settings'
 
 export type {
-  SkillStep, Skill, RecordingSession, ImportedSkill
+  SkillStep, Skill, RecordingSession, ImportedSkill,
+  HybridSkillParam, HybridApiStep, HybridSkillSpec
 } from './skills'
 
 export type { AgentDivision, AgentExpert } from './experts'
@@ -35,6 +36,15 @@ export type { ParticleVarRange, TransitionAnimationFile } from './transition'
 export type { McpTransport, McpServerConfig } from './mcp'
 
 export type { VirtualDesktopInfo, DesktopWindowInfo, DesktopActionResult } from './desktop'
+export { DEFAULT_COMPUTER_HISTORY_CONFIG } from './computer-history'
+export type {
+  HistoryPermissionMode, HistoryClearRange, ComputerHistoryConfig,
+  ComputerHistoryEntry, ObservedAppInfo, ComputerHistoryState, ComputerUseDiagnosis
+} from './computer-history'
+export type {
+  AppIsolationMode, WindowRect, IsolatedWindowCandidate,
+  IsolatedAppSession, IsolatedUiNode, IsolatedActionResult
+} from './app-isolation'
 
 export { HOST_VERSION, DESKTOP_ACTIONS } from './cockpit'
 export type {

@@ -1,7 +1,12 @@
 /**
- * callDeepSeekStreamOnce — 单次流式请求，不含重试逻辑
+ * callDeepSeekStreamOnce — 单次流式请求（兼容官方 DeepSeek 与任意 OpenAI 兼容第三方 API）
  *
- * 从 api.ts 提取，api.ts 仅保留 retry wrapper 和兼容接口。
+ * 关键兼容性设计：
+ * 1. 不在 choice.finish_reason 提前 return —— 继续读到 data: [DONE] 或 EOF，
+ *    确保捕获 OpenAI/OneAPI/NewAPI/OpenRouter/vLLM/硅基流动/火山/百炼在末尾独立帧发送的 usage。
+ * 2. 同时识别 delta.reasoning_content 与 delta.reasoning（兼容第三方中转站思考字段）。
+ * 3. 全程实测 TTFT（首字延迟）与 tok/s（实时流式 + 精确终态），并在第三方未返回 usage 时
+ *    自动以本地轻量分词估算兜底（标注 estimated: true），避免上下文与输入输出显示空白。
  */
 
 import type { ToolDefinition, ReasoningEffort } from '@shared/types'
@@ -10,7 +15,54 @@ import type { StreamHandlers, SingleCallResult } from './types'
 import { normaliseUsage } from '@shared/cache'
 import type { NormalizedUsage } from '@shared/cache'
 import type { ProviderCapabilities } from './provider'
-import { buildRequestBody } from './api-request-builder'
+import { buildRequestBody, type EphemeralVisualFrame } from './api-request-builder'
+
+/** 轻量多语种 Token 估算（CJK 约 1.5 字/tok，ASCII/代码约 3.8 字符/tok）— 零重型依赖，永不抛错 */
+export function estimateTokensApprox(text: string): number {
+  if (!text) return 0
+  let cjk = 0
+  let other = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3000 && code <= 0x30ff) || (code >= 0xff00 && code <= 0xffef)) {
+      cjk++
+    } else {
+      other++
+    }
+  }
+  return Math.max(1, Math.ceil(cjk / 1.45 + other / 3.8))
+}
+
+function estimatePromptTokens(
+  messages: { role: string; content: string; tool_calls?: unknown; reasoning_content?: string }[],
+  tools?: ToolDefinition[],
+): number {
+  let total = 0
+  for (const m of messages) {
+    total += 4 + estimateTokensApprox(m.content || '')
+    if (m.reasoning_content) total += estimateTokensApprox(m.reasoning_content)
+    if (m.tool_calls) total += estimateTokensApprox(JSON.stringify(m.tool_calls))
+  }
+  if (tools && tools.length > 0) {
+    total += estimateTokensApprox(JSON.stringify(tools))
+  }
+  return total
+}
+
+function computeSpeed(completionTokens: number, requestStartAt: number, firstTokenAt: number | null, endAt: number): {
+  tokensPerSec: number
+  firstTokenMs: number
+  elapsedMs: number
+} {
+  const elapsedMs = Math.max(1, endAt - requestStartAt)
+  const firstTokenMs = firstTokenAt ? Math.max(0, firstTokenAt - requestStartAt) : elapsedMs
+  // 生成速率按首字到达后的净生成时长计算（最低 80ms 防首包除零尖刺）
+  const genMs = firstTokenAt ? Math.max(80, endAt - firstTokenAt) : Math.max(80, elapsedMs)
+  const tokensPerSec = completionTokens > 0
+    ? Number((completionTokens / (genMs / 1000)).toFixed(1))
+    : 0
+  return { tokensPerSec, firstTokenMs, elapsedMs }
+}
 
 /**
  * emitted 标志：任何 reasoning/text/tool_call chunk 已发出则为 true。
@@ -28,24 +80,24 @@ export async function callDeepSeekStreamOnce(
   maxTokens: number,
   handlers: StreamHandlers,
   emittedRef: { value: boolean },
-  caps?: ProviderCapabilities
+  caps?: ProviderCapabilities,
+  ephemeralFrame?: EphemeralVisualFrame
 ): Promise<SingleCallResult> {
   const { onChunk, signal } = handlers
-
   const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`
-
   const body = buildRequestBody(
-    model, messages, tools, thinkingMode, reasoningEffort, temperature, maxTokens, caps
+    model, messages, tools, thinkingMode, reasoningEffort, temperature, maxTokens, caps, ephemeralFrame
   )
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+
+  const requestStartAt = Date.now()
   let response: Response
   try {
     response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
+      headers,
       body: JSON.stringify(body),
       signal
     })
@@ -79,15 +131,41 @@ export async function callDeepSeekStreamOnce(
   let reasoningContent = ''
   const toolCallsAcc = new Map<number, { id: string; name: string; arguments: string }>()
   let normalizedUsage: NormalizedUsage | undefined
+  let pendingFinishReason: 'stop' | 'tool_calls' | 'length' | null = null
+  let firstTokenAt: number | null = null
+  let lastMetricsEmitAt = 0
+  let toolArgsChars = 0
 
-  // ── 空闲看门狗 ──
-  const IDLE_TIMEOUT_MS = 60_000
+  const markOutputAndEmitSpeed = (): void => {
+    const now = Date.now()
+    if (firstTokenAt === null) firstTokenAt = now
+    if (now - lastMetricsEmitAt >= 250) {
+      lastMetricsEmitAt = now
+      const estOut = estimateTokensApprox(content) + estimateTokensApprox(reasoningContent) + Math.ceil(toolArgsChars / 3.8)
+      const speed = computeSpeed(estOut, requestStartAt, firstTokenAt, now)
+      onChunk({
+        streamMetrics: {
+          completionTokens: estOut,
+          tokensPerSec: speed.tokensPerSec,
+          firstTokenMs: speed.firstTokenMs,
+          elapsedMs: speed.elapsedMs,
+        },
+      })
+    }
+  }
+
+  // ── 空闲看门狗（首字前放宽至 90s 以兼容 ultra/长上下文预填充，流式开始后 60s）──
+  const FIRST_TOKEN_IDLE_MS = 90_000
+  const STREAM_IDLE_MS = 60_000
   let idleTimer: ReturnType<typeof setTimeout> | null = null
+  let idleTimedOut = false
   const resetIdleTimer = (): void => {
     if (idleTimer) clearTimeout(idleTimer)
+    const timeoutMs = firstTokenAt === null ? FIRST_TOKEN_IDLE_MS : STREAM_IDLE_MS
     idleTimer = setTimeout(() => {
+      idleTimedOut = true
       reader.cancel().catch(() => {})
-    }, IDLE_TIMEOUT_MS)
+    }, timeoutMs)
   }
   resetIdleTimer()
   const clearIdleTimer = (): void => {
@@ -95,6 +173,58 @@ export async function callDeepSeekStreamOnce(
       clearTimeout(idleTimer)
       idleTimer = null
     }
+  }
+
+  /** 统一收尾：上报精确（或兜底估算）usage + tok/s 速率 */
+  const finalize = (): SingleCallResult => {
+    clearIdleTimer()
+    const endAt = Date.now()
+    const tcArray = collectToolCalls(toolCallsAcc)
+    let finalUsage = normalizedUsage
+    let estimated = false
+
+    // 若第三方 API 完全未返回 usage（即使带了 stream_options.include_usage），启用本地诚实估算兜底
+    if (!finalUsage && (content || reasoningContent || tcArray.length > 0)) {
+      const estPrompt = estimatePromptTokens(messages, tools)
+      const estOut = estimateTokensApprox(content)
+        + estimateTokensApprox(reasoningContent)
+        + (tcArray.length > 0 ? estimateTokensApprox(JSON.stringify(tcArray)) : 0)
+      finalUsage = {
+        promptTokens: estPrompt,
+        completionTokens: estOut,
+        totalTokens: estPrompt + estOut,
+        cacheHitTokens: 0,
+        cacheMissTokens: 0,
+        reasoningTokens: reasoningContent ? estimateTokensApprox(reasoningContent) : 0,
+        finishReason: pendingFinishReason ?? 'stop',
+      }
+      estimated = true
+    }
+
+    if (finalUsage) {
+      const speed = computeSpeed(finalUsage.completionTokens, requestStartAt, firstTokenAt, endAt)
+      onChunk({
+        usage: {
+          promptTokens: finalUsage.promptTokens,
+          completionTokens: finalUsage.completionTokens,
+          totalTokens: finalUsage.totalTokens,
+          promptCacheHitTokens: finalUsage.cacheHitTokens,
+          promptCacheMissTokens: finalUsage.cacheMissTokens,
+          tokensPerSec: speed.tokensPerSec,
+          firstTokenMs: speed.firstTokenMs,
+          elapsedMs: speed.elapsedMs,
+          ...(estimated ? { estimated: true } : {}),
+        },
+      })
+    }
+
+    if (pendingFinishReason === 'tool_calls' || tcArray.length > 0) {
+      return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: finalUsage, emitted: emittedRef.value }
+    }
+    if (pendingFinishReason === 'length') {
+      return { finishReason: 'length', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value }
+    }
+    return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value }
   }
 
   try {
@@ -115,11 +245,7 @@ export async function callDeepSeekStreamOnce(
 
         const data = line.slice(5).trim()
         if (data === '[DONE]') {
-          const tcArray = collectToolCalls(toolCallsAcc)
-          if (tcArray.length > 0) {
-            return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: normalizedUsage, emitted: emittedRef.value }
-          }
-          return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: normalizedUsage, emitted: emittedRef.value }
+          return finalize()
         }
 
         try {
@@ -130,12 +256,16 @@ export async function callDeepSeekStreamOnce(
           if (delta?.content) {
             content += delta.content
             emittedRef.value = true
+            markOutputAndEmitSpeed()
             onChunk({ content: delta.content })
           }
-          if (delta?.reasoning_content) {
-            reasoningContent += delta.reasoning_content
+          // 兼容官方 reasoning_content 与 OpenRouter / NewAPI / 硅基流动等第三方 reasoning 字段
+          const reasoningDelta = delta?.reasoning_content || delta?.reasoning
+          if (reasoningDelta) {
+            reasoningContent += reasoningDelta
             emittedRef.value = true
-            onChunk({ reasoningContent: delta.reasoning_content })
+            markOutputAndEmitSpeed()
+            onChunk({ reasoningContent: reasoningDelta })
           }
 
           if (delta?.tool_calls) {
@@ -147,49 +277,48 @@ export async function callDeepSeekStreamOnce(
               }
               const acc = toolCallsAcc.get(idx)!
               if (tc.id) acc.id = tc.id
-              if (tc.function?.name) acc.name += tc.function.name
-              if (tc.function?.arguments) acc.arguments += tc.function.arguments
+              if (tc.function?.name) {
+                acc.name += tc.function.name
+                toolArgsChars += tc.function.name.length
+              }
+              if (tc.function?.arguments) {
+                acc.arguments += tc.function.arguments
+                toolArgsChars += tc.function.arguments.length
+              }
             }
+            markOutputAndEmitSpeed()
           }
 
           if (json.usage) {
             normalizedUsage = normaliseUsage(json.usage)
-            onChunk({
-              usage: {
-                promptTokens: normalizedUsage.promptTokens,
-                completionTokens: normalizedUsage.completionTokens,
-                totalTokens: normalizedUsage.totalTokens,
-                promptCacheHitTokens: normalizedUsage.cacheHitTokens,
-                promptCacheMissTokens: normalizedUsage.cacheMissTokens
-              }
-            })
           }
 
+          // ⚠ 不在此提前 return：OpenAI 规范下 finish_reason 在前、独立 usage 帧在后，
+          // 必须记录 finish_reason 并继续读到 [DONE] / EOF 才能完整拿到第三方 API 的 usage。
           if (choice?.finish_reason) {
             const fr = choice.finish_reason
-            const tcArray = collectToolCalls(toolCallsAcc)
-
-            if (fr === 'tool_calls' || tcArray.length > 0) {
-              return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: normalizedUsage, emitted: emittedRef.value }
-            }
-            if (fr === 'stop') {
-              return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: normalizedUsage, emitted: emittedRef.value }
-            }
-            if (fr === 'length') {
-              return { finishReason: 'length', content, reasoningContent, toolCalls: [], usage: normalizedUsage, emitted: emittedRef.value }
-            }
+            if (fr === 'tool_calls') pendingFinishReason = 'tool_calls'
+            else if (fr === 'length') pendingFinishReason = 'length'
+            else if (fr === 'stop') pendingFinishReason = 'stop'
           }
         } catch {
           // 不完整的 JSON，跳过
         }
       }
     }
-    clearIdleTimer()
-    const tcArray = collectToolCalls(toolCallsAcc)
-    if (tcArray.length > 0) {
-      return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: normalizedUsage, emitted: emittedRef.value }
+    if (idleTimedOut) {
+      clearIdleTimer()
+      return {
+        finishReason: 'error',
+        content,
+        reasoningContent,
+        toolCalls: [],
+        usage: normalizedUsage,
+        error: `流式响应空闲超时（${firstTokenAt === null ? '90s 无首字' : '60s 无数据'}）`,
+        emitted: emittedRef.value,
+      }
     }
-    return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: normalizedUsage, emitted: emittedRef.value }
+    return finalize()
   } catch (e) {
     clearIdleTimer()
     if ((e as Error).name === 'AbortError') {

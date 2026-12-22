@@ -6,7 +6,7 @@ import { useVoiceOutput } from '@renderer/hooks/useVoiceOutput'
 import { useVoiceDiscussion } from '@renderer/hooks/useVoiceDiscussion'
 import { VoiceOrbPanel } from './VoiceOrbPanel'
 
-const ORB_SIZE = 52
+const ORB_SIZE = 42
 const STORAGE_KEY = 'ximo:voice-orb-pos'
 
 type OrbState = 'idle' | 'listening' | 'transcribing' | 'speaking' | 'discussing'

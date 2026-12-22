@@ -1,8 +1,5 @@
 import {
-  Cpu,
-  Zap,
   Brain,
-  Type,
   Sparkles,
   MessageSquareText
 } from 'lucide-react'
@@ -10,12 +7,14 @@ import type { AppSettings } from '@shared/types'
 import { DS_MODEL_FLASH, DS_MODEL_PRO } from '@shared/models'
 import { isReasoningCapable } from '@renderer/lib/providers'
 import { REASONING_LEVELS } from '@renderer/lib/reasoning-levels'
+import { ModelLogo } from '@renderer/components/shared/ModelLogo'
 import {
   SectionTitle,
   Divider,
   ModelCard,
   ToggleRow
 } from './shared-components'
+import { SmartRouterSection } from './SmartRouterSection'
 
 export function ModelTab({
   local,
@@ -35,7 +34,7 @@ export function ModelTab({
         <ModelCard
           active={local.model === DS_MODEL_PRO}
           onClick={() => update({ model: DS_MODEL_PRO })}
-          icon={<Cpu size={16} />}
+          icon={<ModelLogo model={DS_MODEL_PRO} size={18} />}
           title="V4 Pro"
           subtitle="旗舰版"
           specs={['1.6T 参数', '49B 激活', '1M 上下文']}
@@ -44,13 +43,17 @@ export function ModelTab({
         <ModelCard
           active={local.model === DS_MODEL_FLASH}
           onClick={() => update({ model: DS_MODEL_FLASH })}
-          icon={<Zap size={16} />}
+          icon={<ModelLogo model={DS_MODEL_FLASH} size={18} />}
           title="Flash"
-          subtitle="原生多模态"
-          specs={['284B 参数', '13B 激活', '1M 上下文']}
-          desc="原生多模态 · 日常办公、内容创作、快速问答等高频场景"
+          subtitle="V4.1-1214 · 原生多模态"
+          specs={['552B MoE', '并行工具', '1M 上下文']}
+          desc="原生多模态 · 原生并行工具调用 · 长程 Computer Use 与高频办公编程"
         />
       </div>
+
+      <Divider />
+
+      <SmartRouterSection local={local} update={update} />
 
       <Divider />
 

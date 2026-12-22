@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Loader2, CheckCircle2, XCircle, Square, Radio, PlugZap, Plug,
-  Send, ChevronRight, Server, ShieldAlert, Wallet, MonitorPlay,
+  Send, ChevronRight, Server, ShieldAlert, Wallet, MonitorPlay, RotateCcw,
 } from 'lucide-react'
 import type { HostTaskRecord, HostStatusInfo, HostMsg } from '@shared/types'
 import { useStore } from '@renderer/store/useStore'
@@ -131,6 +131,19 @@ export function RemoteHostTab(): React.ReactElement {
     if (!approval) return
     await window.api.host.approvalRespond(approval.reqId, allow)
     setApproval(null)
+  }
+
+  const handleRollbackPreTask = async (taskId: string): Promise<void> => {
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await window.api.host.rollbackSnapshot(taskId, 'pre_task')
+      setNotice(res.ok
+        ? { ok: true, text: `任务 ${taskId} 工作区已回滚到执行前快照（pre_task）` }
+        : { ok: false, text: res.error ?? '回滚快照失败（确认主机已生成 pre_task 快照）' })
+    } finally {
+      setBusy(false)
+    }
   }
 
   const conn = CONN_META[status.status]
@@ -297,6 +310,18 @@ export function RemoteHostTab(): React.ReactElement {
                   </p>
                 </div>
                 <ChevronRight size={12} className={`mt-0.5 shrink-0 text-text-muted transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+                {(t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled') && status.status === 'connected' && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => { e.stopPropagation(); void handleRollbackPreTask(t.id) }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); void handleRollbackPreTask(t.id) } }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-control border border-border-subtle bg-bg-surface px-1.5 py-0.5 text-caption text-text-secondary hover:border-accent/40 hover:text-accent"
+                    title="将远程主机工作区回滚到本任务执行前的 btrfs/目录快照"
+                  >
+                    <RotateCcw size={10} />回滚快照
+                  </span>
+                )}
                 {(t.status === 'running' || t.status === 'queued') && (
                   <span
                     role="button"

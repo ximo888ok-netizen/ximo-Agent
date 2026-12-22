@@ -1,17 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
+import { useStore } from '@renderer/store/useStore'
 
 // mermaid 延迟加载 — 首次渲染 mermaid 图表时才动态导入
 let mermaidPromise: Promise<typeof import('mermaid')['default']> | null = null
+let lastMermaidTheme: 'dark' | 'neutral' | null = null
 
-function loadMermaid(): Promise<typeof import('mermaid')['default']> {
+function loadMermaid(isDark: boolean): Promise<typeof import('mermaid')['default']> {
+  const targetTheme = isDark ? 'dark' : 'neutral'
   if (!mermaidPromise) {
     mermaidPromise = import('mermaid').then(({ default: mermaid }) => {
       mermaid.initialize({
         startOnLoad: false,
-        theme: 'dark',
+        theme: targetTheme,
         securityLevel: 'loose',
         fontFamily: 'system-ui, sans-serif'
       })
+      lastMermaidTheme = targetTheme
+      return mermaid
+    })
+  } else if (lastMermaidTheme !== targetTheme) {
+    return mermaidPromise.then((mermaid) => {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: targetTheme,
+        securityLevel: 'loose',
+        fontFamily: 'system-ui, sans-serif'
+      })
+      lastMermaidTheme = targetTheme
       return mermaid
     })
   }
@@ -28,12 +43,13 @@ export function MermaidBlock({ chart }: MermaidBlockProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const [svg, setSvg] = useState<string>('')
   const [error, setError] = useState<string>('')
+  const isDark = useStore((s) => s.settings?.theme !== 'light')
 
   useEffect(() => {
     let cancelled = false
     const id = `mermaid-${renderIndex++}`
 
-    loadMermaid()
+    loadMermaid(isDark)
       .then((mermaid) => mermaid.render(id, chart))
       .then(({ svg: result }) => {
         if (!cancelled) {
@@ -50,7 +66,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps): React.ReactElement {
     return () => {
       cancelled = true
     }
-  }, [chart])
+  }, [chart, isDark])
 
   if (error) {
     return (

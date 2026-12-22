@@ -80,12 +80,13 @@ export class WebSearchTool implements Tool {
 
       // 逐个尝试引擎，第一个有结果就用，不重复搜索
       const engines = await this.getEngines()
-      // 按用户偏好排序引擎
+      // 按 engine.name 稳定排序（避免生产打包混淆 constructor.name 导致偏好引擎失效）
+      const prefLower = preferredEngine.toLowerCase()
       const sortedEngines = [...engines].sort((a, b) => {
-        const aName = a.constructor.name.toLowerCase().replace('engine', '')
-        const bName = b.constructor.name.toLowerCase().replace('engine', '')
-        if (aName === preferredEngine) return -1
-        if (bName === preferredEngine) return 1
+        const aName = a.name.toLowerCase()
+        const bName = b.name.toLowerCase()
+        if (aName === prefLower) return -1
+        if (bName === prefLower) return 1
         return 0
       })
       for (const engine of sortedEngines) {
@@ -96,6 +97,10 @@ export class WebSearchTool implements Tool {
           results = []
         }
         if (results.length > 0) break
+      }
+
+      if (signal?.aborted) {
+        return this.error(toolCall.id, '搜索已取消')
       }
 
       if (results.length === 0) {

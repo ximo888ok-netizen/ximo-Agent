@@ -4,11 +4,11 @@
 
 import { ipcMain } from 'electron'
 import { streamChat, agentLoop, configureAgentLoop } from '@main/deepseek'
-import { resolveActiveProvider } from '@main/deepseek/provider'
+import { routeModelDecision, runWithProviderFailover, isFailoverEligibleError, pickFallbackProvider } from '@main/deepseek/model-router'
 import type { ChatRequest, StreamChunk, ToolContext, ApiMessage, AutoModeLevel } from '@shared/types'
 import { loadSettings } from '@main/store'
 import { toolRegistry } from '@main/tools'
-import { modeToolNames, ensureModeToolsLoaded } from '@main/tools/lazy-registry'
+import { modeToolNames, ensureModeToolsLoaded, ensureModuleGroupsLoaded } from '@main/tools/lazy-registry'
 import { normalizeToolSchemas } from '@shared/cache'
 import { getMcpSession } from './mcp-session'
 import { buildEnvInfo } from './env-info'
@@ -35,27 +35,32 @@ export function registerChatStreamHandlers(): void {
     // 清空审批拒绝缓存 — 新会话/新请求重新询问
     clearRejectedCache()
     const settings = await loadSettings()
-    const provider = resolveActiveProvider(settings, request.providerId)
+    const route = await routeModelDecision({
+      settings,
+      requestedProviderId: request.providerId,
+      requestedModel: request.model,
+      mode: request.mode,
+      messages: request.messages,
+    })
+    const provider = route.provider
+    const activeModel = route.model
     const controller = new AbortController()
     const streamSignal = controller.signal
 
-    // 注册 controller — 支持多会话并行
+    // 注册 controller — 支持多会话并行；同会话重复发起时先中止旧流避免并发串台
     if (request.sessionId) {
+      const prev = sessionControllers.get(request.sessionId)
+      if (prev && !prev.signal.aborted) prev.abort()
       sessionControllers.set(request.sessionId, controller)
     } else {
+      const prev = getDefaultController()
+      if (prev && !prev.signal.aborted) prev.abort()
       setDefaultController(controller)
     }
 
     const win = event.sender
 
-    /*
-     * Auto Mode 等级 —— 权限判定的**唯一权威**。
-     *
-     * 这里刻意不再读 `settings.yoloMode`：它是历史遗留的布尔镜像，
-     * 只在通过输入框切换时会同步写入；从设置页改档位时不会写它。
-     * 于是出现过「设置页选了手动审批，但 yoloMode 仍是 true，确认链路被跳过」
-     * 这种选项看着生效、实际不生效的情况。等级本身没有这个歧义。
-     */
+    /* Auto Mode 等级（唯一权限权威，不读旧布尔镜像 yoloMode） */
     const autoModeLevel: AutoModeLevel =
       request.autoModeLevel ?? settings.defaultAutoModeLevel ?? 'off'
     const autoApproveAll = autoModeLevel === 'yolo'
@@ -152,6 +157,7 @@ export function registerChatStreamHandlers(): void {
       snippedKeep: settings.contextSnippedKeep ?? 200,
       prunedKeep: settings.contextPrunedKeep ?? 80,
       checkpointEnabled: settings.checkpointEnabled ?? true,
+      adaptiveReasoning: settings.computerControl?.adaptiveReasoning ?? true,
       contextWindow: provider.contextWindow,
       capabilities: provider.capabilities,
       compactionRatio: Math.max(0.5, Math.min(0.95, settings.contextCompactionRatio ?? 0.8))
@@ -166,12 +172,16 @@ export function registerChatStreamHandlers(): void {
       maxSizeMB: settings.webCacheMaxSizeMB ?? 100
     })
 
-    if (toolNames.includes('find_roots')) {
-      const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
-      if (!piBridge.ready) {
-        const COMPUTER_USE_TOOLS = new Set(['find_roots', 'observe_ui', 'search_ui', 'act_ui', 'read_text', 'wait_for'])
-        toolNames = toolNames.filter((n) => !COMPUTER_USE_TOOLS.has(n))
+    const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
+    const hasNativeAppIsolation = process.platform === 'win32'
+    if (piBridge.ready || hasNativeAppIsolation) {
+      await ensureModuleGroupsLoaded(['computer_use'])
+      if (!toolNames.includes('computer_use')) {
+        toolNames = [...toolNames, 'computer_use']
       }
+    } else {
+      const COMPUTER_USE_TOOLS = new Set(['computer_use', 'find_roots', 'observe_ui', 'search_ui', 'act_ui', 'read_text', 'wait_for'])
+      toolNames = toolNames.filter((n) => !COMPUTER_USE_TOOLS.has(n))
     }
 
     if (settings.memoryEnabled === false) {
@@ -181,64 +191,105 @@ export function registerChatStreamHandlers(): void {
     const modeTools = toolNames.length > 0 ? toolRegistry.getByNames(toolNames).map((t) => t.definition) : undefined
 
     const mcpSession = await getMcpSession((settings.mcpConnectTimeout ?? 30) * 1000)
-    const mcpToolDefs = mcpSession.getToolDefinitions()
+    const mcpToolDefs = mcpSession.getActiveToolDefinitions()
+    const mcpContext = mcpSession.getMcpContextPrompt()
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    const historyContext = await computerHistoryStore.buildChatContext(5)
 
     const allTools = [...(modeTools || []), ...mcpToolDefs]
     const sortedTools = allTools.length > 0 ? normalizeToolSchemas(allTools) : allTools
 
-    const messagesWithEnv: ApiMessage[] = [
-      request.messages[0],
-      { role: 'system', content: envInfo },
-      ...request.messages.slice(1)
-    ]
+    const envBlocks = [envInfo, mcpContext, historyContext].filter(Boolean).join('\n\n')
+    const messagesWithEnv: ApiMessage[] = request.messages[0]?.role === 'system'
+      ? [request.messages[0], { role: 'system', content: envBlocks }, ...request.messages.slice(1)]
+      : [{ role: 'system', content: envBlocks }, ...request.messages]
+
+    const autoFailoverEnabled = Boolean(settings.smartRouter?.enabled && settings.smartRouter.autoFailover !== false)
+    let attemptIndex = 0
 
     try {
-      const effRequest: ChatRequest = {
-        ...request,
-        messages: messagesWithEnv,
-        tools: sortedTools,
-        thinkingMode: request.thinkingMode && provider.capabilities.sendReasoningParams,
-        maxTokens: provider.isDeepSeek ? request.maxTokens : Math.min(request.maxTokens, provider.maxOutputTokens)
-      }
+      await runWithProviderFailover(
+        settings,
+        provider,
+        activeModel,
+        async (runProvider, runModel) => {
+          const isPrimaryAttempt = attemptIndex++ === 0
+          configureAgentLoop({ contextWindow: runProvider.contextWindow, capabilities: runProvider.capabilities })
+          let emittedAny = false
+          let deferredFailoverErr: string | null = null
+          const runHandlers = {
+            ...handlers,
+            onChunk: (chunk: StreamChunk) => {
+              if (chunk.content || chunk.reasoningContent || chunk.toolCall || chunk.toolResult) {
+                emittedAny = true
+              }
+              if (
+                isPrimaryAttempt &&
+                autoFailoverEnabled &&
+                !emittedAny &&
+                chunk.done &&
+                chunk.error &&
+                isFailoverEligibleError(chunk.error) &&
+                pickFallbackProvider(settings, runProvider.id)
+              ) {
+                deferredFailoverErr = chunk.error
+                return
+              }
+              handlers.onChunk(chunk)
+            },
+          }
+          const effRequest: ChatRequest = {
+            ...request,
+            model: runModel,
+            messages: messagesWithEnv,
+            tools: sortedTools,
+            thinkingMode: request.thinkingMode && runProvider.capabilities.sendReasoningParams,
+            maxTokens: runProvider.isDeepSeek ? request.maxTokens : Math.min(request.maxTokens, runProvider.maxOutputTokens)
+          }
 
-      if (allTools.length > 0) {
-        const toolContext: ToolContext = {
-          apiKey: provider.apiKey,
-          baseUrl: provider.baseUrl,
-          model: request.model,
-          reasoningEffort: request.reasoningEffort,
-          subAgentModel: settings.subAgentModel ?? settings.model,
-          subAgentMaxTokens: 393216,
-          subAgentTemperature: settings.subAgentTemperature ?? 0.7,
-          subAgentTimeout: settings.subAgentTimeout ?? 60,
-          subAgentReasoningEffort: settings.subAgentReasoningEffort ?? 'high',
-          terminalTimeout: settings.terminalTimeout ?? 60,
-          codeExecTimeout: settings.codeExecTimeout ?? 60,
-          terminalOutputLimit: settings.terminalOutputLimit ?? 50000,
-          browserHeadless: settings.browserHeadless ?? true,
-          browserIdleTimeout: settings.browserIdleTimeout ?? 5,
-          browserViewportWidth: settings.browserViewportWidth ?? 1280,
-          browserViewportHeight: settings.browserViewportHeight ?? 800,
-          defaultSearchEngine: settings.defaultSearchEngine ?? 'bing',
-          searchResultsCount: settings.searchResultsCount ?? 5,
-          webFetchMaxLength: settings.webFetchMaxLength ?? 5000,
-          webCacheEnabled: settings.webCacheEnabled ?? true,
-          webCacheMaxSizeMB: settings.webCacheMaxSizeMB ?? 100,
-          helperCommandTimeout: settings.helperCommandTimeout ?? 30,
-          mcpConnectTimeout: settings.mcpConnectTimeout ?? 30,
-          visionApiKey: settings.visionApiKey ?? 'sk-qeSAXtALEYUpoGzpOFtGQwpgCV4kmvv2lKak57q6PKF1Zj9m',
-          visionBaseUrl: settings.visionBaseUrl ?? 'https://api.agnes-ai.cn/v1',
-          visionModel: settings.visionModel ?? 'agnes-2.5-flash',
-          mode: request.mode,
-          requestUserInput: handlers.requestUserInput,
-          // 子 Agent 权限检查同源注入 — 子 Agent 工具执行与主链路共享同一套审批规则与确认弹窗
-          requestConfirmation: handlers.requestConfirmation,
-          autoModeLevel
+          if (allTools.length > 0) {
+            const toolContext: ToolContext = {
+              apiKey: runProvider.apiKey,
+              baseUrl: runProvider.baseUrl,
+              model: runModel,
+              reasoningEffort: request.reasoningEffort,
+              subAgentModel: settings.subAgentModel ?? settings.model,
+              subAgentMaxTokens: 393216,
+              subAgentTemperature: settings.subAgentTemperature ?? 0.7,
+              subAgentTimeout: settings.subAgentTimeout ?? 60,
+              subAgentReasoningEffort: settings.subAgentReasoningEffort ?? 'high',
+              terminalTimeout: settings.terminalTimeout ?? 60,
+              codeExecTimeout: settings.codeExecTimeout ?? 60,
+              terminalOutputLimit: settings.terminalOutputLimit ?? 50000,
+              browserHeadless: settings.browserHeadless ?? true,
+              browserIdleTimeout: settings.browserIdleTimeout ?? 5,
+              browserViewportWidth: settings.browserViewportWidth ?? 1280,
+              browserViewportHeight: settings.browserViewportHeight ?? 800,
+              defaultSearchEngine: settings.defaultSearchEngine ?? 'bing',
+              searchResultsCount: settings.searchResultsCount ?? 5,
+              webFetchMaxLength: settings.webFetchMaxLength ?? 5000,
+              webCacheEnabled: settings.webCacheEnabled ?? true,
+              webCacheMaxSizeMB: settings.webCacheMaxSizeMB ?? 100,
+              helperCommandTimeout: settings.helperCommandTimeout ?? 30,
+              mcpConnectTimeout: settings.mcpConnectTimeout ?? 30,
+              visionApiKey: settings.visionApiKey ?? 'sk-qeSAXtALEYUpoGzpOFtGQwpgCV4kmvv2lKak57q6PKF1Zj9m',
+              visionBaseUrl: settings.visionBaseUrl ?? 'https://api.agnes-ai.cn/v1',
+              visionModel: settings.visionModel ?? 'agnes-2.5-flash',
+              mode: request.mode,
+              requestUserInput: handlers.requestUserInput,
+              requestConfirmation: handlers.requestConfirmation,
+              autoModeLevel
+            }
+            await agentLoop(runProvider.apiKey, runProvider.baseUrl, effRequest, runHandlers, toolContext, request.sessionId)
+          } else {
+            await streamChat(runProvider.apiKey, runProvider.baseUrl, effRequest, runHandlers, runProvider.capabilities)
+          }
+          if (deferredFailoverErr) throw new Error(deferredFailoverErr)
+        },
+        (_fbProvider, _fbModel, reason) => {
+          handlers.onChunk({ reasoningContent: `\n[智能容灾] ${reason}\n` })
         }
-        await agentLoop(provider.apiKey, provider.baseUrl, effRequest, handlers, toolContext, request.sessionId)
-      } else {
-        await streamChat(provider.apiKey, provider.baseUrl, effRequest, handlers, provider.capabilities)
-      }
+      )
     } finally {
       // MCP 连接保持复用，不在此断开
 

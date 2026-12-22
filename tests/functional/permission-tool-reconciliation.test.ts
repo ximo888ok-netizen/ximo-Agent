@@ -13,16 +13,19 @@ import { describe, it, expect } from 'vitest'
 import { CODING_DEFAULT_CONFIG, OFFICE_DEFAULT_CONFIG, SAFE_CONFIG } from '../../src/main/Permission'
 import { modeToolNames } from '../../src/main/tools/lazy-registry'
 import { HOST_TOOL_NAMES, HOST_TOOL_GROUPS } from '../../src/host/agent/tool-inventory'
+import { McpDiscoverTool } from '../../src/main/tools/Mcp/progressive-discovery'
 
 /** 主应用全部模式的工具面（任一模式注册即可视为"存在"） */
 const MAIN_APP_SURFACE = new Set(Object.values(modeToolNames).flat())
 /** 主机运行时注册的工具 — 不在静态清单里，由 task-runner 在任务期注册 */
 const HOST_RUNTIME_TOOLS = ['desktop', 'office_docs', 'browser']
+/** 动态会话工具 — 由 McpSession 在 MCP 工具数超阈值时动态注册，通过导入类验证其真实存在 */
+const DYNAMIC_RUNTIME_TOOLS = [new McpDiscoverTool([]).definition.name]
 /** 防护性预埋规则 — 引用的工具当前任何模式都不注册，但保留 ask 语义：
  *  若未来重新接入这些工具，审批意图已在。与 deny 规则同等豁免。 */
 const PROTECTIVE_RULES = ['browser_execute_js', 'network_replay']
-/** 主应用 ∪ 主机 — 规则对账的全集 */
-const KNOWN_TOOLS = new Set([...MAIN_APP_SURFACE, ...HOST_TOOL_NAMES, ...HOST_RUNTIME_TOOLS])
+/** 主应用 ∪ 主机 ∪ 动态工具 — 规则对账的全集 */
+const KNOWN_TOOLS = new Set([...MAIN_APP_SURFACE, ...HOST_TOOL_NAMES, ...HOST_RUNTIME_TOOLS, ...DYNAMIC_RUNTIME_TOOLS])
 
 const CONFIGS = {
   coding: CODING_DEFAULT_CONFIG,

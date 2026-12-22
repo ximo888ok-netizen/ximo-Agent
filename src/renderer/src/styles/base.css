@@ -1,223 +1,247 @@
 @layer base {
-  /* ── 浅色主题（默认）— 磨砂白玻璃 ── */
+  /* ── 浅色主题 — Arc / Linear 沉底托盘 + 悬浮精工画布 ── */
   :root {
     color-scheme: light;
-    /* --theme-color 是"身份色"：原样保留用户所选，窗口边框/选区/主题包都以它为基准。
-       下面带 fallback 的别名则指向 lib/accent.ts 派生出的三条支线
-       （填充支承载白字、墨色支落在底色上、发光支做光晕）。
-       JS 未执行时退回旧的 color-mix 算法，不会白屏。 */
-    --theme-color: #3b82f6;
+    --theme-color: #2563eb;
     --theme-accent: var(--theme-color);
     --theme-accent-hover: var(--accent-ink-strong, color-mix(in srgb, var(--theme-color) 85%, black));
     --theme-accent-muted: var(--accent-fill-top, color-mix(in srgb, var(--theme-color) 70%, white));
 
-    --bg-base: #f8f8f7;
+    /* 三层物理平面：浅亮静谧托盘 (#F1F4F9) → 悬浮精工白瓷画布 (#FFFFFF) → 抬升交互坞 (#FFFFFF) */
+    --bg-chassis: #f1f4f9;
+    --bg-base: #ffffff;
+    --bg-rail: transparent;
     --bg-surface: #ffffff;
-    --bg-elevated: #ffffff;
-    --bg-hover: rgba(20, 30, 50, 0.06);
+    --bg-elevated: #f8f9fc;
+    --bg-hover: rgba(15, 23, 42, 0.05);
     --bg-input: #ffffff;
+    --bg-reading: #ffffff;
+    --bg-scrim: rgba(255, 255, 255, 0.88);
 
-    /* 玻璃材质 — 浅色主题：底色 color-mix 混入主题色（动态取色），换主题时玻璃自动跟随 */
-    --glass-bg: color-mix(in srgb, var(--theme-color) 6%, rgba(255, 255, 255, 0.42));
-    --glass-bg-strong: color-mix(in srgb, var(--theme-color) 7%, rgba(255, 255, 255, 0.62));
-    --glass-border: rgba(20, 30, 50, 0.09);
-    --glass-highlight: rgba(255, 255, 255, 0.5);
-    --glass-shadow: var(--elev-2-shadow);
+    /* 悬浮画布柔和环境投影（去高光浮雕，保持克制现代平面层次） */
+    --sheet-bg: #ffffff;
+    --sheet-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.065),
+      0 6px 20px -10px rgba(15, 23, 42, 0.07);
 
-    /* ── 材质三档（海拔制）──
-       海拔越高 = 离背景越远 = blur 越大 + 底色越实 + 阴影越近越聚。
-       底色 color-mix 混入主题色 5-8%：主题包/壁纸变化时玻璃"呼吸"跟随。
-       主题包可覆写 --glass-bg / --glass-bg-strong；三档令牌独立成体系。 */
-    --glass-wash-bg: color-mix(in srgb, var(--theme-color) 5%, rgba(255, 255, 255, 0.2));
-    --glass-card-bg: color-mix(in srgb, var(--theme-color) 6%, rgba(255, 255, 255, 0.42));
-    --glass-bar-bg: color-mix(in srgb, var(--theme-color) 7%, rgba(255, 255, 255, 0.62));
-    --glass-wash-border: rgba(20, 30, 50, 0.07);
-    --glass-card-border: rgba(20, 30, 50, 0.09);
-    --glass-bar-border: rgba(20, 30, 50, 0.11);
+    /* 玻璃材质 — 仅壁纸模式下通透 */
+    --glass-bg: rgba(255, 255, 255, 0.88);
+    --glass-bg-strong: rgba(255, 255, 255, 0.94);
+    --glass-border: rgba(15, 23, 42, 0.09);
+    --glass-highlight: rgba(255, 255, 255, 0.9);
+    --glass-shadow: var(--elev-3-shadow);
 
-    /* 浮层档 — 模态/弹窗专属：海拔最高，最实。
-       浮在 bg-black/50 暗遮罩上必须自持对比度，透明材质会把遮罩的暗透进面板。 */
-    --glass-overlay-bg: color-mix(in srgb, var(--theme-color) 4%, rgba(255, 255, 255, 0.94));
-    --glass-overlay-border: rgba(20, 30, 50, 0.12);
+    --glass-wash-bg: rgba(248, 249, 251, 0.9);
+    --glass-card-bg: #ffffff;
+    --glass-bar-bg: transparent;
+    --glass-wash-border: rgba(15, 23, 42, 0.07);
+    --glass-card-border: rgba(15, 23, 42, 0.09);
+    --glass-bar-border: rgba(15, 23, 42, 0.07);
 
-    /* ── 海拔阴影三件套 ──
-       立体感的第一来源是影子：近实远虚的双影结构（贴地影 + 环境影），
-       透明度不足以"浮起"，全部按可见阈值校准。
-       z1 最浮（影子淡而散）→ z4 浮层（影子近而深）。 */
-    --elev-1-shadow: 0 1px 3px rgba(31, 45, 74, 0.1), 0 2px 8px rgba(31, 45, 74, 0.06);
-    --elev-2-shadow: 0 2px 6px rgba(31, 45, 74, 0.1), 0 8px 24px -4px rgba(31, 45, 74, 0.16);
-    --elev-3-shadow: 0 4px 10px rgba(31, 45, 74, 0.12), 0 16px 40px -8px rgba(31, 45, 74, 0.22);
-    --elev-4-shadow: 0 8px 20px rgba(31, 45, 74, 0.14), 0 24px 64px -12px rgba(31, 45, 74, 0.28);
+    --glass-overlay-bg: rgba(255, 255, 255, 0.98);
+    --glass-overlay-border: rgba(15, 23, 42, 0.11);
 
-    /* 底暗边 — 物体背光面的轮廓线，与顶部高光成对（上亮下暗才立体） */
-    --edge-shade: rgba(31, 45, 74, 0.1);
+    /* 克制柔雾阴影（不叠加额外 1px 黑环，杜绝 3D 浮雕描边感） */
+    --elev-1-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --elev-2-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.07);
+    --elev-3-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.1);
+    --elev-4-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.07),
+      0 16px 40px -12px rgba(15, 23, 42, 0.16);
 
-    /* 阅读区实底 — 壳透芯实：对话正文永远落在恒定底色上，对比度不随壁纸浮动 */
-    --bg-reading: #fefefc;
-
+    --edge-shade: rgba(15, 23, 42, 0.05);
     --glow-color: color-mix(in srgb, var(--theme-color) 12%, transparent);
 
-    --border-DEFAULT: rgba(20, 30, 50, 0.1);
-    --border-subtle: rgba(20, 30, 50, 0.06);
-    --border-hover: rgba(20, 30, 50, 0.18);
+    --border-DEFAULT: rgba(15, 23, 42, 0.1);
+    --border-subtle: rgba(15, 23, 42, 0.065);
+    --border-hover: rgba(15, 23, 42, 0.18);
 
     --accent-DEFAULT: var(--accent-ink, var(--theme-color));
     --accent-hover: var(--accent-ink-strong, var(--theme-accent-hover));
     --accent-muted: var(--accent-fill-top, var(--theme-accent-muted));
     --accent-light: var(--accent-ink-subtle, color-mix(in srgb, var(--theme-color) 70%, white));
 
-    --text-primary: #141c2b;
-    /* 7.6:1 —— 原 #5a6472 只有 6.00:1，未达方案定的 ≥7:1 */
-    --text-secondary: #4b5563;
-    /* 4.83:1 on --bg-surface（原 #9aa3af 只有 2.55:1，正文尺寸读不清） */
-    --text-muted: #6b7280;
-
-    /* 比 muted 更弱的两档 —— 替代先前失效的 `text-text-muted/70 /60 /50 /40`。
-       tertiary 用于"略弱于 muted"的提示文字，quaternary 只用于分隔符/装饰，
-       二者都**不承载必须读到的信息**（透明白叠加后对比度低于 AA，见交付报告）。 */
-    --text-tertiary: color-mix(in srgb, var(--text-muted) 75%, transparent);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --text-tertiary: color-mix(in srgb, var(--text-muted) 76%, transparent);
     --text-quaternary: color-mix(in srgb, var(--text-muted) 45%, transparent);
 
-    /* 软背景 / 软描边 —— 替代失效的 `bg-bg-xxx/N`、`border-border-xxx/N`。
-       用 color-mix 从原令牌派生：主题包覆写 `--bg-*` / `--border-*` 时自动跟随。 */
-    --bg-base-soft: color-mix(in srgb, var(--bg-base) 40%, transparent);
-    --bg-surface-soft: color-mix(in srgb, var(--bg-surface) 50%, transparent);
-    --bg-elevated-soft: color-mix(in srgb, var(--bg-elevated) 60%, transparent);
-    --bg-hover-soft: color-mix(in srgb, var(--bg-hover) 50%, transparent);
-    --border-soft: color-mix(in srgb, var(--border-DEFAULT) 50%, transparent);
-    --border-subtle-soft: color-mix(in srgb, var(--border-subtle) 50%, transparent);
+    --bg-base-soft: #f8fafc;
+    --bg-surface-soft: #f3f5f8;
+    --bg-elevated-soft: #f1f4f8;
+    --bg-hover-soft: rgba(15, 23, 42, 0.035);
+    --border-soft: rgba(15, 23, 42, 0.08);
+    --border-subtle-soft: rgba(15, 23, 42, 0.055);
 
-    /* ── 字号阶梯：7 档，每档自带行高 ──
-       原先 14 档散点（7~30px），443 处任意值字号中仅 25 处配了行高
-       → 同样是小字、行盒比例不同，多行并排基线参差。 */
-    --fs-caption: 12px;  --lh-caption: 17px;  /* 徽标 · kbd · 极密元信息 */
-    --fs-xs:      13px;  --lh-xs:      19px;  /* 元信息 · 时间戳 · 次级标签 */
-    --fs-sm:      14px;  --lh-sm:      21px;  /* 控件文字 · 按钮 · 导航 */
-    --fs-base:    15px;  --lh-base:    23px;  /* 紧凑正文 */
-    --fs-body:    16px;  --lh-body:    26px;  /* 会话正文（对齐 --chat-font-size） */
-    --fs-title:   22px;  --lh-title:   30px;  /* 面板标题 · 区块标题 */
-    --fs-display: 34px;  --lh-display: 42px;  /* 空态大标题 */
+    /* 与主对话框完全同源的控件材质：纯净平光底面 + 细微边框 */
+    --rail-tray-bg: rgba(15, 23, 42, 0.045);
+    --rail-card-bg: var(--bg-surface-soft);
+    --rail-card-hover: #ffffff;
+    --rail-cta-bg: #ffffff;
+    --rail-cta-hover: var(--bg-surface-soft);
+    --rail-active-bg: #ffffff;
+    --rail-item-active: color-mix(in srgb, var(--theme-color) 8%, var(--bg-surface-soft));
+    --rail-item-hover: var(--bg-surface-soft);
 
-    /* 字距 —— 负字距只对大字号有益；中文用小负字距会显挤。
-       原先 body 上挂 -0.011em 是按 Inter 的拉丁度量调的，改成只给大字号用。 */
-    --tracking-tight: -0.011em;
+    /* 字号阶梯 */
+    --fs-caption: 11.5px; --lh-caption: 16px;
+    --fs-xs:      12.5px; --lh-xs:      18px;
+    --fs-sm:      13.5px; --lh-sm:      20px;
+    --fs-base:    14.5px; --lh-base:    22px;
+    --fs-body:    15px;   --lh-body:    24px;
+    --fs-title:   20px;   --lh-title:   28px;
+    --fs-display: 28px;   --lh-display: 35px;
 
-    /* 圆角语义 —— 4 档，替代 13 种随手写法（`rounded`(4) 与 `rounded-md`(6) 并存是主要噪音源） */
-    --radius-control: 8px;   /* 按钮 · 输入 · chip */
-    --radius-card: 8px;     /* 卡片 · 列表项 */
-    --radius-panel: 10px;    /* 浮层 · 侧栏分组 */
+    --tracking-tight: -0.028em;
 
-    /* 时长 —— 4 档，替代 150/200/300/500 + 未定义混用 */
-    --dur-instant: 120ms;
-    --dur-fast: 200ms;
-    --dur-base: 300ms;
-    --dur-slow: 500ms;
+    /* 精密圆角 */
+    --radius-control: 7px;
+    --radius-card: 10px;
+    --radius-panel: 14px;
 
-    /* 缓动 */
+    --dur-instant: 110ms;
+    --dur-fast: 170ms;
+    --dur-base: 240ms;
+    --dur-slow: 360ms;
+
     --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
     --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 
-    /* ── 语义状态色 ──
-       刻意**不跟随主题色**：录音指示必须是红的、成功必须是绿的 ——
-       这是产品语义，不是品牌色。跟主题变会让"正在录音"这个信号失去意义。
-       取名而不是散落字面量，是为了让"这是语义色、不是漏改的硬编码"一目了然。
-       -rgb 三元组供 tailwind.config 的 rgb(var(--x) / <alpha-value>) 消费，
-       使 text-state-error/80 这类透明度修饰符可用（同 accent 的方案）。 */
-    --state-error: #ef4444;
-    --state-success: #22c55e;
-    --state-warning: #f59e0b;
-    --state-info: #3b82f6;
-    --state-connected: #14b8a6;
-    --state-connected-deep: #0d9488;
-    --state-error-rgb: 239 68 68;
-    --state-success-rgb: 34 197 94;
-    --state-warning-rgb: 245 158 11;
-    --state-info-rgb: 59 130 246;
-    --state-connected-rgb: 20 184 166;
-    --state-connected-deep-rgb: 13 148 136;
+    /* 语义状态色 */
+    --state-error: #dc2626;
+    --state-success: #10b981;
+    --state-warning: #d97706;
+    --state-info: #2563eb;
+    --state-connected: #0d9488;
+    --state-connected-deep: #0f766e;
+    --state-error-rgb: 220 38 38;
+    --state-success-rgb: 16 185 129;
+    --state-warning-rgb: 217 119 6;
+    --state-info-rgb: 37 99 235;
+    --state-connected-rgb: 13 148 136;
+    --state-connected-deep-rgb: 15 118 110;
 
-    /* ── 中性深度 ──
-       内高光 / 内阴影 / 发丝线 / 遮罩 —— 与主题无关的物理感取值 */
-    --inset-highlight: rgba(255, 255, 255, 0.25);
-    --inset-highlight-strong: rgba(255, 255, 255, 0.35);
-    --inset-shade: rgba(0, 0, 0, 0.3);
-    --hairline: rgba(255, 255, 255, 0.1);
+    --inset-highlight: rgba(255, 255, 255, 0.45);
+    --inset-highlight-strong: rgba(255, 255, 255, 0.7);
+    --inset-shade: rgba(15, 23, 42, 0.14);
+    --hairline: rgba(15, 23, 42, 0.08);
 
-    /* 极光环境光 */
-    --orb-1: var(--orb-1-c, color-mix(in srgb, var(--theme-color) 34%, transparent));
-    --orb-2: rgba(56, 189, 248, 0.26);
-    --orb-3: rgba(168, 130, 255, 0.22);
+    --orb-1: transparent;
+    --orb-2: transparent;
+    --orb-3: transparent;
   }
 
-  /* ── 深色主题 — 深空墨蓝 + 极光 ── */
+  /* ── 深色主题 — Linear / Arc 沉底曜石托盘 + 微光炭墨画布 ── */
   .dark {
     color-scheme: dark;
-    --bg-base: #090b10;
-    --bg-surface: rgba(22, 25, 33, 0.66);
-    --bg-elevated: rgba(30, 34, 44, 0.85);
-    --bg-hover: rgba(255, 255, 255, 0.06);
-    --bg-input: #12151c;
+    --bg-chassis: #07090d;
+    --bg-base: #11151d;
+    --bg-rail: transparent;
+    --bg-surface: #11151d;
+    --bg-elevated: #181d27;
+    --bg-hover: rgba(241, 245, 249, 0.065);
+    --bg-input: #141922;
+    --bg-reading: #11151d;
+    --bg-scrim: rgba(17, 21, 29, 0.86);
 
-    --glass-bg: color-mix(in srgb, var(--theme-color) 7%, rgba(24, 28, 38, 0.58));
-    --glass-bg-strong: color-mix(in srgb, var(--theme-color) 8%, rgba(26, 30, 40, 0.74));
-    --glass-border: rgba(255, 255, 255, 0.1);
-    --glass-highlight: rgba(255, 255, 255, 0.16);
-    --glass-shadow: var(--elev-2-shadow);
+    --sheet-bg: #11151d;
+    --sheet-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.07),
+      0 8px 26px -10px rgba(0, 0, 0, 0.52);
 
-    /* 材质三档（海拔制）— 深色：底色更实一档补偿低环境对比 */
-    --glass-wash-bg: color-mix(in srgb, var(--theme-color) 6%, rgba(22, 25, 33, 0.22));
-    --glass-card-bg: color-mix(in srgb, var(--theme-color) 7%, rgba(24, 28, 38, 0.58));
-    --glass-bar-bg: color-mix(in srgb, var(--theme-color) 8%, rgba(26, 30, 40, 0.74));
+    --glass-bg: rgba(17, 21, 29, 0.88);
+    --glass-bg-strong: rgba(12, 15, 21, 0.94);
+    --glass-border: rgba(255, 255, 255, 0.09);
+    --glass-highlight: rgba(255, 255, 255, 0.08);
+    --glass-shadow: var(--elev-3-shadow);
+
+    --glass-wash-bg: rgba(24, 29, 39, 0.78);
+    --glass-card-bg: #161b25;
+    --glass-bar-bg: transparent;
     --glass-wash-border: rgba(255, 255, 255, 0.07);
-    --glass-card-border: rgba(255, 255, 255, 0.09);
-    --glass-bar-border: rgba(255, 255, 255, 0.12);
+    --glass-card-border: rgba(255, 255, 255, 0.095);
+    --glass-bar-border: rgba(255, 255, 255, 0.07);
 
-    /* 浮层档 — 深色模态：同样最实 */
-    --glass-overlay-bg: color-mix(in srgb, var(--theme-color) 5%, rgba(28, 32, 42, 0.92));
+    --glass-overlay-bg: rgba(22, 27, 37, 0.98);
     --glass-overlay-border: rgba(255, 255, 255, 0.12);
 
-    /* 深色海拔阴影 — 影子换纯黑、更重；底暗边同步，立体感靠暗部 */
-    --elev-1-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3);
-    --elev-2-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 8px 24px -4px rgba(0, 0, 0, 0.5);
-    --elev-3-shadow: 0 4px 10px rgba(0, 0, 0, 0.45), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
-    --elev-4-shadow: 0 8px 20px rgba(0, 0, 0, 0.5), 0 24px 64px -12px rgba(0, 0, 0, 0.7);
+    --elev-1-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --elev-2-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.36);
+    --elev-3-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.48);
+    --elev-4-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.09),
+      0 18px 46px -12px rgba(0, 0, 0, 0.68);
     --edge-shade: rgba(0, 0, 0, 0.4);
 
-    --elev-1-shadow: 0 1px 8px rgba(0, 0, 0, 0.25);
-    --elev-2-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.25);
-    --elev-3-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
-
-    --bg-reading: #10131a;
-
-    --glow-color: color-mix(in srgb, var(--theme-color) 18%, transparent);
+    --glow-color: color-mix(in srgb, var(--theme-color) 14%, transparent);
 
     --border-DEFAULT: rgba(255, 255, 255, 0.1);
-    --border-subtle: rgba(255, 255, 255, 0.06);
-    --border-hover: rgba(255, 255, 255, 0.2);
+    --border-subtle: rgba(255, 255, 255, 0.065);
+    --border-hover: rgba(255, 255, 255, 0.18);
 
     --accent-DEFAULT: var(--accent-ink, var(--theme-color));
     --accent-hover: var(--accent-ink-strong, color-mix(in srgb, var(--theme-color) 88%, white));
     --accent-muted: var(--accent-fill-top, color-mix(in srgb, var(--theme-color) 70%, black));
-    /* 原值硬编码 #60a5fa —— 换任何主色都不跟着变，是条假令牌 */
-    --accent-light: var(--accent-ink-subtle, color-mix(in srgb, var(--theme-color) 70%, white));
+    --accent-light: var(--accent-ink-subtle, color-mix(in srgb, var(--theme-color) 72%, white));
 
-    --text-primary: #f2f4f8;
-    --text-secondary: #a3aab8;
-    /* 5.91:1 on #12151c（原 #646b78 只有 3.66:1，正文尺寸不达 AA） */
-    --text-muted: #8b93a1;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #7c8b9e;
 
-    --orb-1: var(--orb-1-c, color-mix(in srgb, var(--theme-color) 30%, transparent));
-    --orb-2: rgba(34, 211, 238, 0.13);
-    --orb-3: rgba(147, 96, 255, 0.16);
+    --bg-base-soft: #141923;
+    --bg-surface-soft: #171c26;
+    --bg-elevated-soft: #1d2330;
+    --bg-hover-soft: rgba(241, 245, 249, 0.04);
+    --border-soft: rgba(255, 255, 255, 0.085);
+    --border-subtle-soft: rgba(255, 255, 255, 0.055);
 
-    /* 状态色深色亮一档（400 系）— 深底上 500 系偏暗，补偿对比度 */
+    --rail-tray-bg: rgba(255, 255, 255, 0.055);
+    --rail-card-bg: var(--bg-surface-soft);
+    --rail-card-hover: var(--bg-elevated);
+    --rail-cta-bg: var(--bg-surface-soft);
+    --rail-cta-hover: var(--bg-elevated);
+    --rail-active-bg: var(--bg-elevated);
+    --rail-item-active: color-mix(in srgb, var(--theme-color) 14%, var(--bg-surface-soft));
+    --rail-item-hover: var(--bg-surface-soft);
+
     --state-error-rgb: 248 113 113;
-    --state-success-rgb: 74 222 128;
+    --state-success-rgb: 52 211 153;
     --state-warning-rgb: 251 191 36;
     --state-info-rgb: 96 165 250;
     --state-connected-rgb: 45 212 191;
     --state-connected-deep-rgb: 45 212 191;
+  }
+
+  /* ── 自定义壁纸模式 — 顶栏与双画布保持同一明亮清透白瓷质感，彻底消除左右割裂 ── */
+  .has-wallpaper {
+    --bg-chassis: rgba(246, 248, 252, 0.78);
+    --sheet-bg: rgba(255, 255, 255, 0.88);
+    --bg-reading: transparent;
+    --glass-card-bg: rgba(255, 255, 255, 0.94);
+    --rail-tray-bg: rgba(255, 255, 255, 0.56);
+    --rail-card-bg: rgba(243, 245, 248, 0.78);
+    --rail-card-hover: rgba(255, 255, 255, 0.96);
+    --rail-cta-bg: rgba(255, 255, 255, 0.92);
+    --rail-cta-hover: rgba(243, 245, 248, 0.9);
+    --rail-active-bg: rgba(255, 255, 255, 0.96);
+    --rail-item-active: color-mix(in srgb, var(--theme-color) 8%, rgba(243, 245, 248, 0.9));
+    --rail-item-hover: rgba(243, 245, 248, 0.78);
+  }
+  .dark.has-wallpaper {
+    --bg-chassis: rgba(10, 13, 19, 0.78);
+    --sheet-bg: rgba(17, 21, 29, 0.88);
+    --bg-reading: transparent;
+    --glass-card-bg: rgba(22, 27, 37, 0.94);
+    --rail-tray-bg: rgba(255, 255, 255, 0.065);
+    --rail-card-bg: rgba(255, 255, 255, 0.045);
+    --rail-card-hover: rgba(255, 255, 255, 0.085);
+    --rail-cta-bg: rgba(255, 255, 255, 0.06);
+    --rail-cta-hover: rgba(255, 255, 255, 0.1);
+    --rail-active-bg: rgba(255, 255, 255, 0.12);
+    --rail-item-active: color-mix(in srgb, var(--theme-color) 16%, rgba(255, 255, 255, 0.05));
+    --rail-item-hover: rgba(255, 255, 255, 0.05);
   }
 
   * {
@@ -236,116 +260,80 @@
     @apply text-text-primary font-sans antialiased;
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
-    /* 不在此设 letter-spacing：原先的 -0.011em 是按 Inter 的拉丁度量调的，
-       而实际字体是 Segoe UI / 微软雅黑 —— 中文挂负字距会显挤。
-       负字距改由 --tracking-tight 只给大字号使用。 */
-    /* 透明窗口 — body 背景必须透明，让桌面透过圆角可见 */
+    text-rendering: optimizeLegibility;
     background: transparent;
+    caret-color: var(--accent-DEFAULT);
   }
 
-  /* 真圆角窗口 — #root 裁剪内容为圆角，最大化时移除 */
+  /* 无边框圆角窗口 — 底层承载沉底托盘色，主画布以独立卡片浮于其上 */
   #root {
     position: relative;
-    border-radius: 20px;
+    border-radius: 16px;
     overflow: hidden;
-    /* 底色兜底 — 原先 #root 无底色，窗口又被设为 transparent，
-       应用内部整片透明 → 桌面/后方窗口直接透出，后面是深色窗口时整个界面发黑。
-       这里铺 --bg-base：默认主题 #f8f8f7 不透明；玻璃主题自带低不透明度，透出效果不受影响。
-       四角圆角外像素仍为透明，桌面只从圆角透出（既有的圆角窗口观感保留）。 */
-    background: var(--bg-base);
-    /* 注意：不能在此加 box-shadow —— #root 填满窗口视口，阴影向外扩散会超出窗口像素被裁剪，透明窗口下不显示 */
+    background: var(--bg-chassis);
+    transition: border-radius 0.15s ease;
+    box-shadow: inset 0 0 0 1px rgba(17, 22, 31, 0.1);
+  }
+  .dark #root {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
   }
   .window-maximized #root {
     border-radius: 0;
-  }
-  /* 最大化/还原时圆角平滑过渡（box-shadow 不参与——窗口内满血布局无法绘制外部阴影） */
-  #root {
-    transition: border-radius 0.15s ease;
+    box-shadow: none;
   }
 
-  /* 背景图层 — 与 #root 圆角对齐，避免背景图在四角溢出（body 透明，溢出会透过窗口显示） */
   #background-layer {
-    border-radius: 20px;
+    border-radius: 16px;
     overflow: hidden;
   }
   .window-maximized #background-layer {
     border-radius: 0;
   }
 
-  /* 窗口边框光线 — 已退役（去 AI 味：光只从功能来，不从装饰来）。
-     原主题色发光边框（inset 双层 box-shadow）整段移除，保留开屏期间隐藏逻辑占位。 */
   #root::after {
     content: none;
   }
   .startup-active #root::after {
     display: none;
   }
-  /* 内阴影增强 — 在窗口内部边缘压一层阴影，让圆角边界更"立体"（inset 不超出窗口，安全） */
-  #root {
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 2px 12px rgba(0, 0, 0, 0.05);
-  }
-  .window-maximized #root {
-    box-shadow: none;
-  }
 
   ::selection {
-    /* 水彩感选区 — 低透明度让选中文字仍以自身颜色为主，选区只是"一层薄染" */
-    background: color-mix(in srgb, var(--theme-color) 18%, transparent);
+    background: color-mix(in srgb, var(--theme-color) 20%, transparent);
+    color: var(--text-primary);
   }
 
-  /* 触摸高亮 — 禁用默认蓝色方块 */
   * {
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* 输入内凹 — 凹凸对比制造触觉立体：输入是凹的（承接），按钮是凸的（行动）。
-     仅对输入类元素生效，buttons.css 的 button 元素不受影响。 */
   input:not([type='checkbox']):not([type='radio']),
   textarea,
   select {
-    box-shadow: inset 0 1px 2px rgba(31, 45, 74, 0.07);
-  }
-  .dark input:not([type='checkbox']):not([type='radio']),
-  .dark textarea,
-  .dark select {
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    box-shadow: none;
   }
 
-  /* 焦点环 — 令牌化：lib/accent.ts 把主色明度归一化后保证对底色 ≥3:1，
-     避免"浅色主色 + 浅色底"时焦点环看不见（原来直接用主色 55% 透明度）。
-     outline-color 淡入 — 焦点是"浮现"的，不是"跳出"的（优雅的时间维度）。 */
   :focus-visible {
-    outline: 2px solid var(--focus-ring, color-mix(in srgb, var(--theme-color) 55%, transparent));
+    outline: 2px solid var(--focus-ring, color-mix(in srgb, var(--theme-color) 65%, transparent));
     outline-offset: 2px;
     border-radius: 6px;
-    animation: focus-in 0.25s ease-out;
-  }
-  @keyframes focus-in {
-    from { outline-color: transparent; }
-    to { outline-color: var(--focus-ring, color-mix(in srgb, var(--theme-color) 55%, transparent)); }
   }
 
-  /* 滚动条 — 细巧悬浮 */
   ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+    background: color-mix(in srgb, var(--text-muted) 26%, transparent);
     border-radius: 999px;
-    transition: background 0.2s ease;
+    transition: background 0.18s ease;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--text-muted) 70%, transparent);
+    background: color-mix(in srgb, var(--text-muted) 52%, transparent);
   }
 
-  /* ── 窄窗口降级 ──
-     布局宽度由状态驱动（App.tsx 监听窗口宽度自动收起右栏、收窄侧栏），
-     这里只处理纯视觉密度：窗口变窄时标题栏的模式标签只留图标，
-     把横向空间让给任务状态与窗口控制按钮。 */
   @media (max-width: 1100px) {
     .window-narrow .mode-tab-label {
       display: none;

@@ -1,11 +1,35 @@
 import { join } from 'path'
-import { mkdir, readFile, writeFile } from 'fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
 import type { AppSettings, Conversation, Mode } from '@shared/types'
 import { normalizeModelId } from '@shared/models'
 import { DEFAULT_SETTINGS } from './constants'
 import { settingsFile, conversationsFile, memoryDir } from './paths'
 import { ensureDir, ensureDirPath } from './ensureDir'
 import { loadEncryptedFields, saveEncryptedFields } from './secure-storage'
+
+/** 原子写入：先写临时文件再 rename 覆盖；Windows 遇并发/杀软锁文件报 EPERM/EBUSY 时自动重试并回退直写 */
+async function atomicWriteFile(filePath: string, content: string): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`
+  await writeFile(tmpPath, content, 'utf-8')
+  try {
+    await rename(tmpPath, filePath)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+      await new Promise((r) => setTimeout(r, 30))
+      try {
+        await rename(tmpPath, filePath)
+        return
+      } catch {
+        await writeFile(filePath, content, 'utf-8')
+        await unlink(tmpPath).catch(() => {})
+        return
+      }
+    }
+    await unlink(tmpPath).catch(() => {})
+    throw err
+  }
+}
 
 // ---------- 设置 ----------
 
@@ -17,12 +41,13 @@ export async function loadSettings(): Promise<AppSettings> {
     // 合并加密字段（覆盖明文，优先级更高）
     const encrypted = loadEncryptedFields()
     const merged: AppSettings = { ...DEFAULT_SETTINGS, ...parsed, ...encrypted }
-    // 迁移历史模型 ID（deepseek-v4-flash → deepseek-flash）。
-    // 老设置文件里存的是旧 ID，不迁移会把已下线的模型名原样发给 API。
+    const isBuiltinDeepSeek = (merged.activeProviderId ?? 'deepseek') === 'deepseek'
+    // 仅内置 DeepSeek 迁移历史模型 ID（deepseek-v4-flash → deepseek-flash）；
+    // 第三方/中转服务商必须严格保留其 /v1/models 返回的原始模型名（例如 deepseek-v4.1-flash）。
     return {
       ...merged,
-      model: normalizeModelId(merged.model) ?? merged.model,
-      subAgentModel: normalizeModelId(merged.subAgentModel) ?? merged.subAgentModel,
+      model: isBuiltinDeepSeek ? (normalizeModelId(merged.model) ?? merged.model) : merged.model,
+      subAgentModel: isBuiltinDeepSeek ? (normalizeModelId(merged.subAgentModel) ?? merged.subAgentModel) : merged.subAgentModel,
     }
   } catch (e) {
     // 首次运行（文件尚不存在）是预期路径，静默兜底为默认值；
@@ -58,7 +83,7 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
       if (redacted.visionApiKey) redacted.visionApiKey = ''
       if (redacted.sttApiKey) redacted.sttApiKey = ''
       if (redacted.hostToken) redacted.hostToken = ''
-      await writeFile(settingsFile, JSON.stringify(redacted, null, 2), 'utf-8')
+      await atomicWriteFile(settingsFile, JSON.stringify(redacted, null, 2))
     } else {
       // safeStorage 不可用的两条路径：
       //  - 主机运行时（XIMO_HOST_RUNTIME=1）：显式脱敏，敏感字段不落盘（见上方说明）
@@ -69,9 +94,9 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
         if (redacted.visionApiKey) redacted.visionApiKey = ''
         if (redacted.sttApiKey) redacted.sttApiKey = ''
         if (redacted.hostToken) redacted.hostToken = ''
-        await writeFile(settingsFile, JSON.stringify(redacted, null, 2), 'utf-8')
+        await atomicWriteFile(settingsFile, JSON.stringify(redacted, null, 2))
       } else {
-        await writeFile(settingsFile, JSON.stringify(settings, null, 2), 'utf-8')
+        await atomicWriteFile(settingsFile, JSON.stringify(settings, null, 2))
       }
     }
   } catch (e) {
@@ -93,18 +118,23 @@ const SAVE_DEBOUNCE_MS = 500
 // 避免 Promise 被无限推迟 resolve（崩溃/断电时丢失最近数据）
 const SAVE_MAX_WAIT_MS = 5000
 
-/** 实际执行磁盘写入 — 提取为独立函数避免三处调用重复 */
-async function doWriteConversations(): Promise<void> {
+let writeChain: Promise<void> = Promise.resolve()
+
+/** 实际执行磁盘写入 — 串行化原子写入，避免并发覆盖或半截 JSON 损坏 */
+function doWriteConversations(): Promise<void> {
   const data = pendingConversations
   pendingConversations = null
-  if (data) {
+  if (!data) return writeChain
+  const task = writeChain.then(async () => {
     try {
       await ensureDir()
-      await writeFile(conversationsFile, JSON.stringify(data, null, 2), 'utf-8')
+      await atomicWriteFile(conversationsFile, JSON.stringify(data, null, 2))
     } catch (e) {
       console.error('保存会话失败：', e)
     }
-  }
+  })
+  writeChain = task.catch(() => {})
+  return task
 }
 
 /** 清除所有待处理的定时器 */
@@ -120,7 +150,7 @@ export async function loadConversations(): Promise<Conversation[]> {
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed : []
   } catch (e) {
-    console.error('加载会话失败：', e)
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error('加载会话失败：', e)
   }
   return []
 }

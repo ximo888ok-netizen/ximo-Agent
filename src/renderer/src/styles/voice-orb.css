@@ -1,4 +1,4 @@
-/* ═══ 悬浮语音圆球 VoiceOrb ═══ */
+/* ═══ 精密语音按钮 VoiceOrb（Operational Line 低噪态） ═══ */
 .voice-orb {
   position: fixed;
   top: 0;
@@ -12,61 +12,58 @@
   align-items: center;
   justify-content: center;
   will-change: transform, left, top;
-  transition: box-shadow 0.3s var(--ease-out-quart);
-  background: radial-gradient(circle at 35% 30%, var(--theme-color), color-mix(in srgb, var(--theme-color) 60%, #000) 100%);
-  box-shadow:
-    0 4px 20px color-mix(in srgb, var(--theme-color) 40%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--theme-color) 30%, transparent),
-    inset 0 1px 2px var(--inset-highlight);
+  transition: background-color 0.2s var(--ease-out-quart),
+    border-color 0.2s var(--ease-out-quart),
+    color 0.2s var(--ease-out-quart),
+    box-shadow 0.2s var(--ease-out-quart);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-DEFAULT);
+  box-shadow: var(--elev-2-shadow);
+}
+.voice-orb:hover {
+  border-color: var(--border-hover);
+  color: var(--accent-DEFAULT);
+  box-shadow: var(--elev-3-shadow);
 }
 .voice-orb:active {
   cursor: grabbing;
 }
 
-/* idle 状态：呼吸动画 */
+/* idle 状态：完全安静待机，零呼吸发光干扰 */
 .voice-orb--idle {
-  animation: voiceOrbBreath 3.5s ease-in-out infinite;
-}
-@keyframes voiceOrbBreath {
-  0%, 100% {
-    box-shadow:
-      0 4px 20px color-mix(in srgb, var(--theme-color) 30%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--theme-color) 25%, transparent),
-      inset 0 1px 2px var(--inset-highlight);
-    transform: scale(1);
-  }
-  50% {
-    box-shadow:
-      0 6px 28px color-mix(in srgb, var(--theme-color) 50%, transparent),
-      0 0 0 2px color-mix(in srgb, var(--theme-color) 35%, transparent),
-      inset 0 1px 3px var(--inset-highlight-strong);
-    transform: scale(1.06);
-  }
+  animation: none;
 }
 
-/* listening 状态：红色调 + 脉冲 */
+/* listening 状态：语义红实心 + 克制脉冲 */
 .voice-orb--listening {
-  background: radial-gradient(circle at 35% 30%, var(--state-error), #b91c1c 100%);
+  background: var(--state-error);
+  border-color: var(--state-error);
+  color: #ffffff;
   animation: voiceOrbPulse 1.2s ease-in-out infinite;
 }
 @keyframes voiceOrbPulse {
-  0%, 100% { transform: scale(1.05); }
-  50% { transform: scale(1.15); }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
 }
 
-/* speaking 状态：主题色 + 跳动 */
+/* speaking 状态：强调色实心 */
 .voice-orb--speaking {
-  animation: voiceOrbSpeak 0.8s ease-in-out infinite;
+  background: var(--accent-fill, var(--theme-color));
+  border-color: var(--accent-fill, var(--theme-color));
+  color: var(--accent-on-fill, #ffffff);
+  animation: voiceOrbSpeak 0.9s ease-in-out infinite;
 }
 @keyframes voiceOrbSpeak {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.08); }
+  50% { transform: scale(1.05); }
 }
 
-/* transcribing 状态：蓝色调 + 缓慢呼吸 */
+/* transcribing 状态：信息蓝实心 */
 .voice-orb--transcribing {
-  background: radial-gradient(circle at 35% 30%, var(--state-info), #1d4ed8 100%);
-  animation: voiceOrbBreath 2s ease-in-out infinite;
+  background: var(--state-info);
+  border-color: var(--state-info);
+  color: #ffffff;
 }
 
 /* 涟漪环 — 监听/播报时从球体扩散 */
@@ -112,7 +109,7 @@
 .voice-orb__bars span {
   width: 3px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.85);
   animation: voiceOrbBar 0.6s ease-in-out infinite;
 }
@@ -239,7 +236,7 @@
   top: -6px;
   right: -6px;
   padding: 3px 8px;
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--state-connected);
   color: #fff;
   font-size: 10px;
@@ -280,14 +277,14 @@
   width: min(520px, 90vw);
   height: min(600px, 85vh);
   background: var(--bg-elevated);
-  border-radius: 24px;
+  border-radius: 16px;
   box-shadow:
-    0 32px 80px rgba(0, 0, 0, 0.25),
+    var(--elev-4-shadow),
     0 0 0 1px var(--border-DEFAULT);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: voicePanelCardIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: voicePanelCardIn 0.24s var(--ease-out-expo);
   color: var(--text-primary);
   transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart), box-shadow var(--dur-fast) var(--ease-out-quart), opacity var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
 }
@@ -409,7 +406,7 @@
 .voice-panel--cyberpunk .voice-panel__timer {
   color: #00ffff;
   text-shadow: 0 0 10px rgba(0, 255, 255, 0.8);
-  font-family: 'Courier New', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 0.1em;
 }
 .voice-panel--cyberpunk .voice-panel__action-btn {

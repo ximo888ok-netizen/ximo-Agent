@@ -15,7 +15,7 @@ export const THEME_PRESETS: { name: string; value: string }[] = [
   { name: 'Orange', value: '#f97316' }
 ]
 
-export type TabId = 'api' | 'model' | 'agent' | 'tools' | 'appearance' | 'about'
+export type TabId = 'api' | 'model' | 'agent' | 'computer' | 'tools' | 'appearance' | 'about'
 export type TestState = 'idle' | 'testing' | 'success' | 'error'
 
 // 简单展示型组件从 shared-primitives 复用
@@ -54,8 +54,9 @@ export function NumberInputRow({
       </div>
       <div className="flex items-center gap-1 shrink-0">
         <button
+          type="button"
           onClick={() => onChange(clamp(value - step))}
-          className="flex h-7 w-7 items-center justify-center rounded-control border border-border bg-bg-elevated text-text-secondary hover:border-accent hover:text-accent transition-colors active:scale-[0.97]"
+          className="flex h-7 w-7 items-center justify-center rounded-control border border-border-subtle bg-bg-surface text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary"
         >
           <Minus size={13} />
         </button>
@@ -69,12 +70,13 @@ export function NumberInputRow({
             const v = parseInt(e.target.value)
             if (!isNaN(v)) onChange(clamp(v))
           }}
-          className="w-20 rounded-control border border-border bg-bg-elevated px-2 py-1 text-center text-sm font-mono text-text-primary focus:border-accent focus-ring"
+          className="w-20 rounded-control border border-border-subtle bg-bg-input px-2 py-1 text-center font-mono text-sm text-text-primary focus:border-accent focus-ring"
         />
-        <span className="text-xs text-text-muted w-8">{unit}</span>
+        <span className="w-8 text-xs text-text-muted">{unit}</span>
         <button
+          type="button"
           onClick={() => onChange(clamp(value + step))}
-          className="flex h-7 w-7 items-center justify-center rounded-control border border-border bg-bg-elevated text-text-secondary hover:border-accent hover:text-accent transition-colors active:scale-[0.97]"
+          className="flex h-7 w-7 items-center justify-center rounded-control border border-border-subtle bg-bg-surface text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary"
         >
           <Plus size={13} />
         </button>
@@ -98,12 +100,13 @@ export function CollapsibleSection({
 }): React.ReactElement {
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <div className="ios-card overflow-hidden">
+    <div className="overflow-hidden rounded-card border border-border-subtle bg-bg-surface-soft">
       <button
+        type="button"
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-bg-elevated-soft active:scale-[0.97]"
+        className="flex w-full items-center justify-between p-3.5 text-left transition-colors hover:bg-bg-hover"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <span className="text-accent">{icon}</span>
           <div>
             <p className="text-sm font-medium text-text-primary">{title}</p>
@@ -116,7 +119,7 @@ export function CollapsibleSection({
         />
       </button>
       {open && (
-        <div className="border-t border-border-subtle px-3 py-1">
+        <div className="border-t border-border-subtle bg-bg-surface px-3.5 py-2">
           {children}
         </div>
       )}
@@ -143,24 +146,25 @@ export function ModelCard({
 }): React.ReactElement {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`ios-card p-4 text-left transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+      className={`rounded-card border p-4 text-left transition-colors ${
         active
-          ? 'border-accent shadow-glow'
-          : 'hover:border-border-hover'
+          ? 'border-accent/45 bg-accent/[0.04]'
+          : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
       }`}
     >
       <div className="mb-2 flex items-center justify-between">
         <span className={active ? 'text-accent' : 'text-text-muted'}>{icon}</span>
         <span
-          className={`rounded-control px-1.5 py-0.5 text-caption font-medium ${
-            active ? 'bg-accent/20 text-accent' : 'bg-bg-base text-text-muted'
+          className={`rounded-control px-2 py-0.5 text-caption font-medium ${
+            active ? 'bg-accent/15 text-accent' : 'bg-bg-surface text-text-muted'
           }`}
         >
           {subtitle}
         </span>
       </div>
-      <p className={`text-base font-bold ${active ? 'text-accent' : 'text-text-primary'}`}>
+      <p className={`text-base font-semibold ${active ? 'text-accent' : 'text-text-primary'}`}>
         {title}
       </p>
       <div className="mt-1.5 space-y-0.5">
@@ -194,12 +198,12 @@ export function ToggleRow({
 }): React.ReactElement {
   return (
     <div
-      className={`ios-card p-3 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
-        active ? 'border-accent/40' : ''
+      className={`rounded-card border bg-bg-surface-soft p-3.5 transition-colors ${
+        active ? 'border-accent/30' : 'border-border-subtle'
       }`}
     >
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <span className={active ? 'text-accent' : 'text-text-muted'}>{icon}</span>
           <div>
             <p className="text-sm font-medium text-text-primary">{label}</p>
@@ -212,13 +216,13 @@ export function ToggleRow({
           aria-checked={active}
           aria-label={label}
           onClick={onToggle}
-          className={`relative h-6 w-10 rounded-full transition-colors duration-base ease-out-quart ${
-            active ? 'bg-accent-fill shadow-glow' : 'bg-border'
+          className={`relative h-[22px] w-[40px] shrink-0 rounded-full p-[2px] transition-colors duration-fast ${
+            active ? 'bg-accent' : 'bg-border-hover'
           }`}
         >
-          <div
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-base ease-out-quart ${
-              active ? 'translate-x-[18px]' : 'translate-x-0.5'
+          <span
+            className={`block h-[18px] w-[18px] rounded-full bg-white shadow-elev-1 transition-transform duration-fast ${
+              active ? 'translate-x-[18px]' : 'translate-x-0'
             }`}
           />
         </button>

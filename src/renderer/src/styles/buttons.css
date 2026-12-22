@@ -1,90 +1,102 @@
 @layer components {
-  /* ═══ 按钮 ═══ */
-  /* 液态主按钮：内高光 + 流光扫过 + 按压回弹 */
+  /* ═══ Operational Line 按钮语法 ═══ */
+
+  /* 主执行按钮 — 纯净实心强调色，现代简洁无 3D 浮雕 */
   .btn-liquid {
     position: relative;
-    overflow: hidden;
-    /* 三档同属"填充支"，白字在整条渐变上都 ≥4.5:1（含亮端与深端） */
     color: var(--accent-on-fill, #fff);
-    background: linear-gradient(
-      160deg,
-      var(--accent-fill-top, color-mix(in srgb, var(--theme-color) 88%, white)),
-      var(--accent-fill, var(--theme-color)) 45%,
-      var(--accent-fill-deep, color-mix(in srgb, var(--theme-color) 82%, black))
-    );
-    box-shadow: inset 0 1px 0 var(--inset-highlight-strong), inset 0 -1px 0 rgba(0, 0, 0, 0.12),
-      0 4px 14px -2px var(--glow-color);
-    transition: transform 0.25s var(--ease-out-quart), box-shadow 0.3s var(--ease-out-quart),
-      filter 0.2s ease;
-  }
-  .btn-liquid::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.38) 50%, transparent 70%);
-    transform: translateX(-120%);
-    transition: transform 0.7s var(--ease-out-expo);
-    pointer-events: none;
+    background: var(--accent-fill, var(--theme-color));
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      opacity var(--dur-fast) var(--ease-out-quart),
+      transform var(--dur-instant) var(--ease-out-quart);
   }
   .btn-liquid:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.06);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(0, 0, 0, 0.1),
-      0 8px 22px -4px var(--glow-color);
-  }
-  .btn-liquid:hover::after {
-    transform: translateX(120%);
+    background: var(--accent-fill-hover, var(--accent-fill, var(--theme-color)));
   }
   .btn-liquid:active {
-    transform: scale(0.96);
+    transform: scale(0.965);
   }
 
-  /* 幽灵按钮 — 玻璃态次按钮 */
+  /* 侧栏主动作按钮 — 清朗纯面 + 细微边框，无浮雕阴影 */
+  .btn-ink {
+    color: var(--text-primary);
+    background: var(--rail-cta-bg);
+    border: 1px solid var(--border-DEFAULT);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      border-color var(--dur-fast) var(--ease-out-quart),
+      transform var(--dur-instant) var(--ease-out-quart);
+  }
+  .btn-ink:hover {
+    background: var(--rail-cta-hover);
+    border-color: var(--border-hover);
+  }
+  .btn-ink:active {
+    transform: scale(0.985);
+  }
+  .dark .btn-ink {
+    color: var(--text-primary);
+    background: var(--rail-cta-bg);
+    border-color: var(--border-DEFAULT);
+  }
+  .dark .btn-ink:hover {
+    background: var(--rail-cta-hover);
+    border-color: var(--border-hover);
+  }
+
+  /* 实体停止按钮 — 干净实色，无浮雕高光 */
+  .btn-danger-solid {
+    color: #ffffff;
+    background: var(--state-error);
+    transition: opacity var(--dur-fast) var(--ease-out-quart),
+      transform var(--dur-instant) var(--ease-out-quart);
+  }
+  .btn-danger-solid:hover {
+    opacity: 0.9;
+  }
+  .btn-danger-solid:active {
+    transform: scale(0.95);
+  }
+
+  /* 次级幽灵按钮 */
   .btn-ghost {
     border: 1px solid var(--border-DEFAULT);
     background: var(--bg-surface);
     color: var(--text-secondary);
-    transition: background-color 0.25s var(--ease-out-quart), color 0.25s var(--ease-out-quart),
-      border-color 0.25s var(--ease-out-quart), transform 0.25s var(--ease-out-quart);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      color var(--dur-fast) var(--ease-out-quart),
+      border-color var(--dur-fast) var(--ease-out-quart),
+      transform var(--dur-instant) var(--ease-out-quart);
   }
   .btn-ghost:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
     border-color: var(--border-hover);
-    transform: translateY(-0.5px);
   }
   .btn-ghost:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
 
-  /* 图标按钮 */
+  /* 图标按钮 — 取消夸张缩放，仅做清晰底色与文字响应 */
   .icon-btn {
     @apply text-text-muted;
-    border-radius: 8px;
-    transition: background-color 0.2s var(--ease-out-quart), color 0.2s var(--ease-out-quart),
-      transform 0.2s var(--ease-out-quart);
+    border-radius: var(--radius-control);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      color var(--dur-fast) var(--ease-out-quart),
+      transform var(--dur-instant) var(--ease-out-quart);
   }
   .icon-btn:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
-    transform: scale(1.08);
   }
   .icon-btn:active {
-    transform: scale(0.92);
+    transform: scale(0.95);
   }
 
-  /* ── 焦点环 ──
-     键盘可用性的统一入口。原先组件里写的是 `focus:outline-none` —— 它把
-     base.css 里的全局 :focus-visible 兜底一并干掉了（utilities 层优先级高于
-     base 层），结果是键盘用户在那些控件上完全看不到焦点。
-     这个类把两件事说清楚：鼠标点不画环（:focus），键盘导航画环（:focus-visible）。
-     环色用 --focus-ring —— 它由 lib/accent.ts 按"对底色 ≥3:1"归一化后给出，
-     所以浅色主色 + 浅色底也不会看不见。 */
   .focus-ring:focus {
     outline: none;
   }
   .focus-ring:focus-visible {
-    outline: 2px solid var(--focus-ring, color-mix(in srgb, var(--theme-color) 55%, transparent));
+    outline: 2px solid var(--focus-ring, color-mix(in srgb, var(--theme-color) 65%, transparent));
     outline-offset: 2px;
   }
 }

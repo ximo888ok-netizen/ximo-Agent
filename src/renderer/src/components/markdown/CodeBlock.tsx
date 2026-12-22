@@ -86,16 +86,17 @@ export const CodeBlock = memo(function CodeBlock({ language, value }: CodeBlockP
   }
 
   return (
-    <div className="group relative my-3 overflow-hidden rounded-panel border border-border-subtle bg-[#0d1117] shadow-glass transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:border-border-hover">
-      {/* 语言标签 + 复制按钮 */}
-      <div className="flex items-center justify-between border-b border-border-subtle bg-bg-elevated-soft backdrop-blur-sm px-3 py-1.5">
-        <span className="text-xs font-mono text-text-secondary">{language || 'text'}</span>
+    <div className="code-frame group relative my-3.5">
+      {/* 语言标签 + 复制按钮 — 统一深色编辑器顶栏，不随浅色主题突兀泛白 */}
+      <div className="code-frame__head">
+        <span className="code-frame__lang">{language || 'text'}</span>
         <button
+          type="button"
           onClick={handleCopy}
-          className="icon-btn flex items-center gap-1 rounded-control px-2 py-0.5 text-xs"
+          className={`code-frame__copy${copied ? ' code-frame__copy--copied' : ''}`}
         >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          {copied ? '已复制' : '复制'}
+          {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
+          <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
       {highlighter ? (
@@ -106,16 +107,16 @@ export const CodeBlock = memo(function CodeBlock({ language, value }: CodeBlockP
             margin: 0,
             padding: '14px 16px',
             background: 'transparent',
-            fontSize: '13.5px',
-            lineHeight: '1.6'
+            fontSize: '13px',
+            lineHeight: '1.65'
           }}
-          codeTagProps={{ style: { fontFamily: 'JetBrains Mono, Consolas, monospace' } }}
+          codeTagProps={{ style: { fontFamily: 'var(--font-mono)' } }}
           wrapLongLines={false}
         >
           {value}
         </highlighter.Component>
       ) : (
-        <pre className="overflow-x-auto" style={{ margin: 0, padding: '14px 16px', background: 'transparent', fontSize: '13.5px', lineHeight: '1.6', fontFamily: 'JetBrains Mono, Consolas, monospace' }}>
+        <pre className="code-frame__pre overflow-x-auto" style={{ margin: 0, padding: '14px 16px', background: 'transparent', fontSize: '13px', lineHeight: '1.65', fontFamily: 'var(--font-mono)' }}>
           <code>{value}</code>
         </pre>
       )}

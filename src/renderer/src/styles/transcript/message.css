@@ -36,7 +36,7 @@
   align-items: center;
   gap: 4px;
   padding: 6px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--border-DEFAULT);
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -63,29 +63,35 @@
 }
 
 /* ── 消息元信息 ── */
-/* 署名行 — Quiet Precision 签名件：小圆点 + 身份 + mono 模型名 */
+/* 署名行 — Studio Precision 签名件：主题微标 + 清晰身份 + 微型等宽模型胶囊 */
 .msg-byline {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-bottom: 7px;
+  margin-bottom: 10px;
 }
 .msg-byline__dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--theme-color);
+  border-radius: 999px;
+  background: var(--accent-fill, var(--theme-color));
   flex-shrink: 0;
 }
 .msg-byline__name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 .msg-byline__model {
   font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
 
 .msg-meta {

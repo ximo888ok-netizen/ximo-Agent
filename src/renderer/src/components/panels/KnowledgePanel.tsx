@@ -4,6 +4,7 @@ import { useStore } from '@renderer/store/useStore'
 import { MODE_CONFIGS } from '@renderer/modes'
 import { SpinnerBlock } from '@renderer/components/shared/Spinner'
 import { EmptyState } from '@renderer/components/shared/EmptyState'
+import { MountedFoldersBar } from './MountedFoldersBar'
 import type { Mode } from '@shared/types'
 
 interface KnowledgeItem {
@@ -87,46 +88,49 @@ export function KnowledgePanel(): React.ReactElement | null {
   if (!show) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in" onClick={() => setShow(false)}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in" onClick={() => setShow(false)}>
       <div className="glass-panel flex h-[76vh] w-[760px] max-w-[94vw] flex-col overflow-hidden animate-fade-scale" onClick={(e) => e.stopPropagation()}>
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-panel accent-tile shadow-lg shadow-accent/20">
-              <Library size={16} className="text-white" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-bg-surface-soft text-accent">
+              <Library size={16} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-text-primary">{modeConfig.name} · 知识库</h2>
-              <p className="text-xs text-text-muted">BM25 全文检索 · 共 {total} 条</p>
+              <h2 className="text-[15px] font-semibold text-text-primary">{modeConfig.name} · 知识库</h2>
+              <p className="mt-0.5 text-xs text-text-muted">BM25 × 端侧语义向量 RRF 混合检索 · 共 {total} 条</p>
             </div>
           </div>
-          <button onClick={() => setShow(false)} className="icon-btn rounded-card p-1.5"><X size={16} /></button>
+          <button type="button" onClick={() => setShow(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭"><X size={16} /></button>
         </div>
 
         {/* 搜索栏 */}
-        <div className="flex items-center gap-2 border-b border-border-subtle px-5 py-3">
-          <div className="flex flex-1 items-center gap-2 rounded-card border border-border bg-bg-input px-3 py-1.5">
-            <Search size={13} className="text-text-muted" />
+        <div className="flex items-center gap-2.5 border-b border-border-subtle px-6 py-3">
+          <div className="flex h-9 flex-1 items-center gap-2 rounded-card border border-border bg-bg-input px-3">
+            <Search size={13.5} className="text-text-muted" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') handleSearch() }}
               placeholder="搜索知识库..."
-              className="flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-tertiary focus-ring"
+              className="flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-tertiary focus-ring"
             />
             {searchQuery && (
-              <button onClick={() => { setSearchQuery(''); setIsSearching(false); void loadData(currentMode, 1) }} className="text-text-muted hover:text-text-primary active:scale-[0.97]">
+              <button type="button" onClick={() => { setSearchQuery(''); setIsSearching(false); void loadData(currentMode, 1) }} className="icon-btn rounded-control p-0.5">
                 <X size={13} />
               </button>
             )}
           </div>
-          <button onClick={() => { setEditing(null); setShowForm(true) }} className="btn-liquid flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-semibold">
-            <Plus size={13} /> 添加
+          <button type="button" onClick={() => { setEditing(null); setShowForm(true) }} className="btn-liquid flex h-9 items-center gap-1.5 rounded-card px-3.5 text-xs font-semibold">
+            <Plus size={13.5} /> 添加
           </button>
         </div>
 
+        {/* 本地记忆湖目录挂载 */}
+        <MountedFoldersBar />
+
         {/* 内容区 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {loading ? (
             <SpinnerBlock className="h-full" />
           ) : showForm ? (
@@ -141,7 +145,7 @@ export function KnowledgePanel(): React.ReactElement | null {
           ) : (
             <div className="space-y-3">
               {items.map((item) => (
-                <div key={item.id} className="group rounded-panel border border-border-subtle bg-bg-surface p-3 transition-colors hover:border-accent/30">
+                <div key={item.id} className="group rounded-panel border border-border-subtle bg-bg-surface-soft p-4 transition-colors hover:border-border-DEFAULT hover:bg-bg-surface">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <h3 className="text-sm font-semibold text-text-primary">{item.title}</h3>
@@ -247,11 +251,12 @@ function KnowledgeForm({ mode, editing, onSaved, onCancel }: {
         />
       </div>
       <div className="mt-3 flex justify-end gap-2">
-        <button onClick={onCancel} className="rounded-card px-4 py-1.5 text-xs font-medium text-text-muted hover:bg-bg-hover active:scale-[0.97]">取消</button>
+        <button type="button" onClick={onCancel} className="btn-ghost rounded-card px-4 py-2 text-xs font-medium">取消</button>
         <button
+          type="button"
           onClick={() => void handleSave()}
           disabled={saving || !title.trim() || !content.trim()}
-          className="btn-liquid flex items-center gap-1.5 rounded-card px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+          className="btn-liquid flex items-center gap-1.5 rounded-card px-4 py-2 text-xs font-semibold disabled:opacity-50"
         >
           {saving ? '保存中...' : '保存'}
         </button>

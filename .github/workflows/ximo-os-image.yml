@@ -2,6 +2,24 @@ name: ximo-OS 镜像
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: '镜像档位（core=极简无头 / desktop=浏览器+桌面 / office=全能办公）'
+        required: false
+        default: 'desktop'
+        type: choice
+        options:
+          - desktop
+          - core
+          - office
+      arch:
+        description: '目标架构'
+        required: false
+        default: 'x86-64'
+        type: choice
+        options:
+          - x86-64
+          - arm64
   push:
     branches: [master]
     paths:
@@ -46,12 +64,14 @@ jobs:
           sudo chmod +x /usr/local/bin/mkosi
           /usr/local/bin/mkosi --version
 
-      - name: 构建 ximo-OS 0.1 磁盘镜像（含 CI apiKey 注入）
+      - name: 构建 ximo-OS 0.2 磁盘镜像（profile=${{ inputs.profile || 'desktop' }}，含 CI apiKey 注入）
         # root 运行 — Ubuntu 24.04 AppArmor 限制非特权 userns，mkosi 无根构建
         # 会报 Operation not permitted / uid 65436 映射失败；root 直建绕过
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: sudo -E bash os/scripts/build-image.sh
+          XIMO_OS_PROFILE: ${{ inputs.profile || 'desktop' }}
+          XIMO_OS_ARCH: ${{ inputs.arch || 'x86-64' }}
+        run: sudo -E bash os/scripts/build-image.sh --profile "$XIMO_OS_PROFILE" --arch "$XIMO_OS_ARCH"
 
       - name: 引导冒烟（QEMU TCG — 移除 continue-on-error，红灯即 CI 红）
         env:
@@ -63,7 +83,7 @@ jobs:
           # hostfwd 在 mkosi.conf [Runtime] QemuArgs 里定义（mkosi 25.3 无 --qemu-args，
           # 未知参数原样透传给 qemu 直接报 invalid option —— 历史假绿的根因）
           # 必须与构建同样 sudo：AppArmor 限制非特权 userns，mkosi 的沙箱 unshare 会被拒
-          sudo -E mkosi qemu > /tmp/guest-console.log 2>&1 &
+          sudo -E mkosi --profile="${{ inputs.profile || 'desktop' }}" qemu > /tmp/guest-console.log 2>&1 &
           QPID=$!
           # ⚠ 不能用端口探测判断就绪：hostfwd 的宿主端口在 qemu 启动瞬间就被
           # slirp 接受（假阳性）。可靠信号 = 令牌出现在 guest 控制台
@@ -112,7 +132,9 @@ jobs:
           # 接入 verify-image.mjs 的完整验收（health/令牌/派任务/审批/桌面在环）
           # 无 DEEPSEEK_API_KEY secret 时任务会失败 — 那时仅 health 通过即冒烟绿
           if [ -n "$DEEPSEEK_API_KEY" ]; then
-            node "$GITHUB_WORKSPACE/os/scripts/verify-image.mjs" --token "$TOKEN" --port 17890 --ssh-port 12222 --require-desktop
+            DESKTOP_FLAG="--require-desktop"
+            if [ "${{ inputs.profile || 'desktop' }}" = "core" ]; then DESKTOP_FLAG=""; fi
+            node "$GITHUB_WORKSPACE/os/scripts/verify-image.mjs" --token "$TOKEN" --port 17890 --ssh-port 12222 $DESKTOP_FLAG
             VRC=$?
             if [ "$VRC" != "0" ]; then
               echo "---- verify-image 未全过，倾倒 guest 控制台尾部（agent-hostd 日志）----"

@@ -125,16 +125,16 @@ function ChatHeader({ mode, title, onExport }: { mode: Mode; title?: string; onE
   const model = useStore((s) => s.settings?.model)
   const config = MODE_CONFIGS[mode]
   return (
-    <div className="flex items-center justify-between border-b border-border-subtle glass-bar px-5 py-2 shrink-0">
-      <div className="flex items-center gap-2 no-drag">
-        <span className="text-sm font-medium text-text-secondary">{config.name}</span>
-        {title && <><span className="text-text-muted">·</span><span className="text-sm text-text-primary">{title}</span></>}
+    <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-subtle bg-bg-surface px-5">
+      <div className="flex min-w-0 items-center gap-2 no-drag">
+        <span className="text-[13px] font-medium text-text-secondary">{config.name}</span>
+        {title && <><span className="text-text-quaternary">/</span><span className="truncate text-[13px] font-medium text-text-primary">{title}</span></>}
       </div>
-      <div className="flex items-center gap-2 no-drag">
-        <button aria-label="导出最后一条回复为 Markdown" onClick={onExport} className="btn-ghost rounded-card px-3 py-1 text-caption" title="导出最后一条回复为 Markdown">
+      <div className="flex shrink-0 items-center gap-2 no-drag">
+        <button aria-label="导出最后一条回复为 Markdown" onClick={onExport} className="btn-ghost rounded-control px-2.5 py-1 text-xs font-medium" title="导出最后一条回复为 Markdown">
           导出
         </button>
-        {thinkingMode !== undefined && model && <span className="chip px-2 py-0.5 text-caption text-text-muted">{thinkingMode ? '思考' : '快速'} · {getModelShortLabel(model)}</span>}
+        {thinkingMode !== undefined && model && <span className="rounded-control border border-border-subtle bg-bg-surface-soft px-2.5 py-1 font-mono text-caption tabular-nums text-text-muted">{thinkingMode ? '思考' : '快速'} · {getModelShortLabel(model)}</span>}
       </div>
     </div>
   )

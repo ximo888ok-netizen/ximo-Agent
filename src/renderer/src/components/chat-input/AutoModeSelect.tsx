@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoModeLevel } from '@shared/types'
-import { Check } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import {
   AUTO_MODE_OPTIONS,
-  AUTO_MODE_TRIGGER_TONE,
   autoModeOption,
   normalizeAutoMode
 } from '@renderer/lib/auto-mode'
 
 /**
- * 自动化等级下拉选择 —— 替代原先"点击循环切换"的 YOLO 胶囊。
+ * 自动化审批等级上展选择器 — 常驻输入框底栏
  *
- * 为什么改成下拉：
- * 原来一次点击就在 手动 → Safe → YOLO → 手动 之间轮转，
- * 想从「手动」到「完全访问」要连点两次，而且**中间那一下就已经生效**（可能恰好是你最不想要的档）；
- * 三个档位的名字也看不全，用户得靠记忆。下拉把三档一次摊开，点哪档是哪档。
- *
- * 危险档用红色单独标记 —— 「完全访问」会关掉整条确认链路（主进程不再下发确认请求）。
+ * 点击向上展开三档清晰说明（参考图 2 审批弹层排版）：
+ * - 顶部引导语「应如何批准 Ximo 操作？」
+ * - 三档宽松双行文案 + 右侧单勾选中态
+ * - 危险档（完全访问）标题与说明均以警示色区分，防止误选
  */
 export function AutoModeSelect({
   level,
@@ -80,79 +77,102 @@ export function AutoModeSelect({
     }
   }
 
+  const triggerToneClass = current.tone === 'danger'
+    ? 'border-state-error/25 bg-state-error/10 text-state-error hover:bg-state-error/15'
+    : current.tone === 'accent'
+      ? 'border-accent/25 bg-accent/10 text-accent hover:bg-accent/15'
+      : open
+        ? 'border-border-DEFAULT bg-bg-hover text-text-primary'
+        : 'border-transparent text-text-secondary hover:bg-bg-hover hover:text-text-primary'
+
   return (
     <div className="relative" ref={rootRef}>
       <button
+        type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`自动化等级：${current.label}`}
-        title={`自动化等级：${current.label} —— ${current.desc}`}
-        className={`chip flex items-center gap-1 px-2 py-0.5 text-caption font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95 ${
-          open
-            ? 'border-accent/40 text-accent bg-accent/8'
-            : AUTO_MODE_TRIGGER_TONE[current.tone]
-        }`}
+        aria-label={`操作审批：${current.label}`}
+        title={`操作审批：${current.label} — ${current.desc}`}
+        className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border px-2 text-xs font-medium transition-colors duration-fast active:scale-95 ${triggerToneClass}`}
       >
-        <CurrentIcon size={11} />
-        {current.short}
+        <CurrentIcon size={13.5} />
+        <span>{current.label}</span>
+        <ChevronDown
+          size={11.5}
+          className={`opacity-70 transition-transform duration-fast ${open ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {open && (
         <div
           role="listbox"
-          aria-label="自动化等级"
-          className="absolute bottom-full left-0 z-30 mb-2 w-[236px] overflow-hidden rounded-panel border border-border-subtle bg-bg-elevated p-1 shadow-glass animate-fade-scale"
+          aria-label="应如何批准 Ximo 操作？"
+          className="popover-menu absolute bottom-full left-0 z-40 mb-1.5 w-[228px] overflow-hidden p-1.5 animate-fade-scale"
         >
-          {AUTO_MODE_OPTIONS.map((opt, i) => {
-            const Icon = opt.icon
-            const selected = opt.value === current.value
-            return (
-              <button
-                key={opt.value}
-                ref={(el) => {
-                  optionRefs.current[i] = el
-                }}
-                role="option"
-                aria-selected={selected}
-                onClick={() => pick(opt.value)}
-                onKeyDown={(e) => onOptionKeyDown(e, i)}
-                onKeyUp={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    pick(opt.value)
-                  }
-                }}
-                className={`focus-ring flex w-full items-start gap-2 rounded-card px-2 py-1.5 text-left transition-colors duration-fast ${
-                  selected ? 'bg-accent/10' : 'hover:bg-bg-hover'
-                }`}
-              >
-                <Icon
-                  size={13}
-                  className={`mt-0.5 shrink-0 ${
-                    opt.tone === 'danger'
-                      ? 'text-state-error'
+          {/* 顶部引导语（紧凑精致） */}
+          <div className="px-2 pt-0.5 pb-1 text-caption font-medium text-text-muted">
+            应如何批准 Ximo 操作？
+          </div>
+
+          <div className="space-y-0.5">
+            {AUTO_MODE_OPTIONS.map((opt, i) => {
+              const selected = opt.value === current.value
+              const isDanger = opt.tone === 'danger'
+              return (
+                <button
+                  type="button"
+                  key={opt.value}
+                  ref={(el) => {
+                    optionRefs.current[i] = el
+                  }}
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => pick(opt.value)}
+                  onKeyDown={(e) => onOptionKeyDown(e, i)}
+                  onKeyUp={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      pick(opt.value)
+                    }
+                  }}
+                  className={`focus-ring flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors duration-fast ${
+                    isDanger
+                      ? selected
+                        ? 'bg-state-warning/12'
+                        : 'hover:bg-state-warning/10'
                       : selected
-                        ? 'text-accent'
-                        : 'text-text-muted'
+                        ? 'bg-bg-surface-soft'
+                        : 'hover:bg-bg-hover'
                   }`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span
-                    className={`block text-xs font-medium ${
-                      selected ? 'text-accent' : 'text-text-primary'
-                    }`}
-                  >
-                    {opt.label}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block text-xs font-semibold leading-tight ${
+                        isDanger ? 'text-state-warning' : 'text-text-primary'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`mt-0.5 block text-caption leading-snug ${
+                        isDanger ? 'text-state-warning/85' : 'text-text-muted'
+                      }`}
+                    >
+                      {opt.desc}
+                    </span>
                   </span>
-                  <span className="mt-0.5 block text-caption leading-relaxed text-text-muted">
-                    {opt.desc}
-                  </span>
-                </span>
-                {selected && <Check size={13} className="mt-0.5 shrink-0 text-accent" />}
-              </button>
-            )
-          })}
+                  {selected && (
+                    <Check
+                      size={13}
+                      strokeWidth={2.2}
+                      className={`shrink-0 ${isDanger ? 'text-state-warning' : 'text-text-primary'}`}
+                    />
+                  )}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>

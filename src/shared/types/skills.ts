@@ -16,6 +16,38 @@ export interface SkillStep {
   description?: string
 }
 
+/** 混合自愈技能参数定义 */
+export interface HybridSkillParam {
+  name: string
+  description: string
+  defaultValue?: string
+  required?: boolean
+}
+
+/** 混合技能 Tier 1：捕获并参数化的 API 快路径步骤 */
+export interface HybridApiStep {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /** 支持 {{param}} 占位符的 URL 模板 */
+  urlTemplate: string
+  headers?: Record<string, string>
+  /** 支持 {{param}} 占位符的请求体模板 */
+  bodyTemplate?: string
+  description?: string
+}
+
+/** 混合自愈技能编译规格（API 直调 → 参数化 DOM → V4.1-Flash 视觉自愈） */
+export interface HybridSkillSpec {
+  version: 1
+  compiledAt: number
+  params: HybridSkillParam[]
+  /** Tier 1：优先直调的参数化 HTTP API */
+  apiSteps: HybridApiStep[]
+  /** Tier 2：参数化浏览器/桌面步骤（支持 {{param}} 替换） */
+  parameterizedSteps: SkillStep[]
+  /** Tier 3：当 API 与 DOM 均因改版失效时的 V4.1-Flash 视觉自愈目标描述 */
+  visionGoal: string
+}
+
 /** 技能定义 — 录制完成后沉淀的操作序列 */
 export interface Skill {
   id: string
@@ -41,6 +73,10 @@ export interface Skill {
   startUrl?: string
   /** 录制时捕获的 API 端点列表 */
   apiEndpoints?: string[]
+  /** 混合自愈技能编译规格（Zero-Shot Skill Compiler 产出） */
+  hybridSpec?: HybridSkillSpec
+  /** 自动生成的标准 SKILL.md 文档（可直接导出分享或导入其他客户端） */
+  compiledSkillMd?: string
   // ---- 专家技能专属字段（source='expert' 时使用）----
   /** 专家 ID */
   expertId?: string

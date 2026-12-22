@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
-import { BarChart3, X, TrendingUp, MessageSquare, Coins } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BarChart3, X, TrendingUp, Coins, Route, Gauge } from 'lucide-react'
 import { useStore } from '@renderer/store/useStore'
 import type { Mode } from '@shared/types'
+import type { RouterTelemetryStats } from '@shared/preload-api/innovations'
 
 const MODE_LABELS: Record<Mode, string> = {
   office: '办公',
@@ -10,9 +11,9 @@ const MODE_LABELS: Record<Mode, string> = {
 }
 
 const MODE_COLORS: Record<Mode, string> = {
-  office: 'text-blue-400',
+  office: 'text-state-info',
   coding: 'text-state-success',
-  design: 'text-purple-400'
+  design: 'text-accent'
 }
 
 /** Token 统计面板 — 汇总全量对话的 token 用量 */
@@ -20,15 +21,36 @@ export function TokenStatsModal(): React.ReactElement | null {
   const show = useStore((s) => s.showTokenStats)
   const setShow = useStore((s) => s.setShowTokenStats)
   const conversations = useStore((s) => s.conversations)
+  const [routerStats, setRouterStats] = useState<RouterTelemetryStats | null>(null)
+
+  useEffect(() => {
+    if (!show) return
+    void window.api.router.getStats().then(setRouterStats).catch(() => setRouterStats(null))
+  }, [show])
 
   const stats = useMemo(() => {
     let totalTokens = 0
+    let totalPrompt = 0
+    let totalCompletion = 0
     let totalMessages = 0
     let totalAssistant = 0
+    let speedSum = 0
+    let speedCount = 0
     const byMode: Record<string, number> = { office: 0, coding: 0, design: 0 }
     const byDay: Record<string, number> = {}
 
     for (const conv of conversations) {
+      totalPrompt += conv.promptTokens ?? 0
+      const convComp = conv.completionTokens ?? (
+        (conv.totalTokens ?? 0) > (conv.promptTokens ?? 0)
+          ? (conv.totalTokens ?? 0) - (conv.promptTokens ?? 0)
+          : 0
+      )
+      totalCompletion += convComp
+      if (conv.lastTokensPerSec && conv.lastTokensPerSec > 0) {
+        speedSum += conv.lastTokensPerSec
+        speedCount++
+      }
       for (const msg of conv.messages) {
         totalMessages++
         if (msg.role === 'assistant') totalAssistant++
@@ -41,54 +63,98 @@ export function TokenStatsModal(): React.ReactElement | null {
       }
     }
 
+    const avgTokensPerSec = speedCount > 0 ? Number((speedSum / speedCount).toFixed(1)) : 0
     const sortedDays = Object.entries(byDay).sort((a, b) => b[1] - a[1]).slice(0, 7)
     const maxDayTokens = sortedDays.length > 0 ? sortedDays[0][1] : 1
 
-    return { totalTokens, totalMessages, totalAssistant, byMode, sortedDays, maxDayTokens }
+    return {
+      totalTokens, totalPrompt, totalCompletion, avgTokensPerSec,
+      totalMessages, totalAssistant, byMode, sortedDays, maxDayTokens,
+    }
   }, [conversations])
 
   if (!show) return null
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={() => setShow(false)}
     >
       <div
-        className="glass-panel mx-4 w-full max-w-lg p-6 animate-fade-scale"
+        className="glass-panel mx-4 w-full max-w-xl p-6 animate-fade-scale"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
         <div className="mb-5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-card bg-accent/15 text-accent">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-bg-surface-soft text-accent">
               <BarChart3 size={16} />
             </div>
-            <h3 className="text-sm font-semibold text-text-primary">Token 用量统计</h3>
+            <div>
+              <h3 className="text-[15px] font-semibold text-text-primary">Token 用量统计</h3>
+              <p className="text-xs text-text-muted">会话累计消耗、生成速率与智能路由遥测</p>
+            </div>
           </div>
-          <button onClick={() => setShow(false)} className="icon-btn rounded-card p-1">
+          <button type="button" onClick={() => setShow(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭">
             <X size={16} />
           </button>
         </div>
 
         {/* 汇总卡片 */}
-        <div className="mb-5 grid grid-cols-3 gap-3">
-          <div className="ios-card p-3 text-center">
-            <Coins size={16} className="mx-auto mb-1 text-accent" />
-            <div className="text-lg font-bold text-text-primary">{stats.totalTokens.toLocaleString()}</div>
-            <div className="text-caption text-text-muted">总 Tokens</div>
+        <div className="mb-5 grid grid-cols-3 gap-2.5">
+          <div className="rounded-card border border-border-subtle bg-bg-surface-soft p-3.5 text-center">
+            <Coins size={15} className="mx-auto mb-1.5 text-accent" />
+            <div className="font-mono text-lg font-semibold tabular-nums text-text-primary">{stats.totalTokens.toLocaleString()}</div>
+            <div className="mt-0.5 text-caption text-text-muted">总 Tokens</div>
           </div>
-          <div className="ios-card p-3 text-center">
-            <MessageSquare size={16} className="mx-auto mb-1 text-blue-400" />
-            <div className="text-lg font-bold text-text-primary">{stats.totalMessages}</div>
-            <div className="text-caption text-text-muted">总消息数</div>
+          <div className="rounded-card border border-border-subtle bg-bg-surface-soft p-3.5 text-center">
+            <TrendingUp size={15} className="mx-auto mb-1.5 text-state-info" />
+            <div className="font-mono text-xs font-semibold tabular-nums leading-7 text-text-primary">
+              {stats.totalPrompt.toLocaleString()} / {stats.totalCompletion.toLocaleString()}
+            </div>
+            <div className="mt-0.5 text-caption text-text-muted">输入 / 输出</div>
           </div>
-          <div className="ios-card p-3 text-center">
-            <TrendingUp size={16} className="mx-auto mb-1 text-state-success" />
-            <div className="text-lg font-bold text-text-primary">{stats.totalAssistant}</div>
-            <div className="text-caption text-text-muted">AI 回复</div>
+          <div className="rounded-card border border-border-subtle bg-bg-surface-soft p-3.5 text-center">
+            <Gauge size={15} className="mx-auto mb-1.5 text-state-success" />
+            <div className="font-mono text-lg font-semibold tabular-nums text-text-primary">
+              {stats.avgTokensPerSec > 0 ? `${stats.avgTokensPerSec}` : '—'}
+            </div>
+            <div className="mt-0.5 text-caption text-text-muted">均速 tok/s</div>
           </div>
         </div>
+
+        {/* 国产智能路由真实省钱与容灾遥测 */}
+        {routerStats && (
+          <div className="mb-5 rounded-card border border-border-subtle bg-bg-surface-soft p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-text-secondary">
+                <Route size={12} className="text-accent" />
+                <span>智能路由与容灾遥测</span>
+              </div>
+              <span className="font-mono text-xs font-semibold tabular-nums text-state-success">
+                已省约 ¥{routerStats.estimatedSavedCny.toFixed(2)}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="rounded-control bg-bg-surface px-2 py-1.5">
+                <div className="font-mono text-sm font-semibold tabular-nums text-text-primary">{routerStats.totalRouted}</div>
+                <div className="text-caption text-text-muted">智能路由</div>
+              </div>
+              <div className="rounded-control bg-bg-surface px-2 py-1.5">
+                <div className="font-mono text-sm font-semibold tabular-nums text-accent">{routerStats.flashOffloaded}</div>
+                <div className="text-caption text-text-muted">Flash 降本</div>
+              </div>
+              <div className="rounded-control bg-bg-surface px-2 py-1.5">
+                <div className="font-mono text-sm font-semibold tabular-nums text-state-info">{routerStats.privacyLocal}</div>
+                <div className="text-caption text-text-muted">端侧隐私</div>
+              </div>
+              <div className="rounded-control bg-bg-surface px-2 py-1.5">
+                <div className="font-mono text-sm font-semibold tabular-nums text-state-warning">{routerStats.failoverCount}</div>
+                <div className="text-caption text-text-muted">容灾切备</div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 按模式分布 */}
         <div className="mb-5">

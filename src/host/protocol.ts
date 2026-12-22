@@ -28,7 +28,13 @@ export function parseClientMsg(raw: string): ClientMsg | null {
   switch (m.t) {
     case 'task.dispatch':
       return typeof m.task === 'string' && m.task.trim()
-        ? { t: 'task.dispatch', id: typeof m.id === 'string' ? m.id : undefined, task: m.task, mode: typeof m.mode === 'string' ? m.mode : undefined }
+        ? {
+            t: 'task.dispatch',
+            id: typeof m.id === 'string' ? m.id : undefined,
+            task: m.task,
+            mode: typeof m.mode === 'string' ? m.mode : undefined,
+            ...(typeof m.requiresGui === 'boolean' ? { requiresGui: m.requiresGui } : {}),
+          }
         : null
     case 'task.cancel':
       return typeof m.id === 'string' ? { t: 'task.cancel', id: m.id } : null

@@ -36,7 +36,7 @@ export const DEFAULT_CONFIG: HostConfig = {
   mode: process.env.XIMO_HOST_MODE || 'coding',
   approvalTimeoutMs: Number(process.env.XIMO_HOST_APPROVAL_TIMEOUT_MS) || 120_000,
   display: process.env.XIMO_HOST_DISPLAY ?? ':99',
-  maxConcurrentTasks: Number(process.env.XIMO_HOST_MAX_CONCURRENT) || 2,
+  maxConcurrentTasks: Number(process.env.XIMO_HOST_MAX_CONCURRENT) || 4,
 }
 
 export function configDir(): string {

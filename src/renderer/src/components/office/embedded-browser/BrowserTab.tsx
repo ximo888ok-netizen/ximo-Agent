@@ -123,7 +123,7 @@ export const BrowserTab = memo(function BrowserTab({
         if (detail?.errorCode === -3) return
         onNavStateChange(tab.id, { loading: false })
         wv.executeJavaScript?.(
-          `document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;color:#666;background:#fff;text-align:center;padding:2rem"><div><p style="font-size:14px;font-weight:500;margin-bottom:8px">页面加载失败</p><p style="font-size:12px;color:#999">${detail?.errorDescription || '未知错误'}</p></div></div>'`
+          `document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;color-scheme:light dark;color:CanvasText;background:Canvas;text-align:center;padding:2rem"><div><p style="font-size:14px;font-weight:500;margin-bottom:8px;opacity:0.85">页面加载失败</p><p style="font-size:12px;opacity:0.55">${detail?.errorDescription || '未知错误'}</p></div></div>'`
         ).catch(() => {})
       }
 

@@ -36,6 +36,7 @@ export function processItemsFromSegments(
   },
 ): TranscriptItem[] {
   const out: TranscriptItem[] = []
+  const emittedToolIds = new Set<string>()
   /** 最后一个 reasoning 项 —— 若事件流的末尾仍是 reasoning，它就是"正在写"的那一段 */
   let lastReasoningId: string | null = null
   let lastEventType: string | null = null
@@ -70,6 +71,7 @@ export function processItemsFromSegments(
       status: calling ? 'running' : isErr ? 'error' : 'done',
       output,
       error: res?.error,
+      screenshot: res?.screenshot,
       summary: summarizeToolResult(name, args, output),
       isShell: isShellTool(name),
     } as ToolItem
@@ -93,6 +95,8 @@ export function processItemsFromSegments(
       for (let ti = 0; ti < segTools.length; ti++) {
         const tc = segTools[ti]
         const id = tc.toolCallId ?? `${assistantId}-t${si}-${ti}`
+        if (emittedToolIds.has(id)) continue
+        emittedToolIds.add(id)
         out.push(buildToolItem(id, tc.name, tc.args ?? '', tc.result, tc.status === 'calling' || tc.status === 'thinking'))
       }
       if (segTools.length > 0) lastEventType = 'tool'
@@ -111,8 +115,11 @@ export function processItemsFromSegments(
         lastReasoningId = id
         lastEventType = 'reasoning'
       } else if (ev.type === 'tool') {
+        const id = ev.toolCallId ?? `${assistantId}-t${si}-${ei}`
+        if (emittedToolIds.has(id)) continue
+        emittedToolIds.add(id)
         out.push(buildToolItem(
-          ev.toolCallId ?? `${assistantId}-t${si}-${ei}`,
+          id,
           ev.toolName ?? '',
           ev.args ?? '',
           ev.result,

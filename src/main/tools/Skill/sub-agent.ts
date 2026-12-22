@@ -4,6 +4,7 @@ import { toApiEffort } from '@main/deepseek/api'
 import { agentConfig } from '@main/deepseek/context'
 import { evaluate, extractSubject, getConfigForMode, YOLO_CONFIG, SAFE_CONFIG, type PermissionConfig } from '@main/Permission'
 import { isPreviouslyRejected, rememberRejected } from '@main/deepseek/tool-permissions'
+import { runParallelToolBatch } from '@main/deepseek/parallel-scheduler'
 import { ContextManager, compactWithSummary, type MutableMessage } from '@shared/cache'
 import { MAX_SUB_AGENT_ROUNDS, MAX_SUB_TOOL_RESULT } from './expert-config'
 
@@ -12,6 +13,7 @@ interface SubMessage {
   content: string
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
   tool_call_id?: string
+  reasoning_content?: string
 }
 
 /** 子 Agent 禁用的工具 — 防递归套娃（子 Agent 不得再召唤子 Agent） */
@@ -46,7 +48,13 @@ export async function callSubAgentWithTools(
 ): Promise<string> {
   const url = `${context.baseUrl.replace(/\/$/, '')}/chat/completions`
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), (context.subAgentTimeout ?? 120) * 1000)
+  // 单轮超时（而非整个多轮总超时），避免复杂后台任务在 60s 被强行掐死
+  const roundTimeoutMs = Math.max(60, context.subAgentTimeout ?? 180) * 1000
+  let timeout: ReturnType<typeof setTimeout> = setTimeout(() => controller.abort(), roundTimeoutMs)
+  const resetRoundTimeout = (): void => {
+    clearTimeout(timeout)
+    timeout = setTimeout(() => controller.abort(), roundTimeoutMs)
+  }
   if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true })
 
   // 从注册表获取工具实例和定义 — 剥离禁用工具（agent_expert），双保险：
@@ -97,6 +105,7 @@ export async function callSubAgentWithTools(
 
     for (let round = 0; round < MAX_SUB_AGENT_ROUNDS; round++) {
       if (controller.signal.aborted) break
+      resetRoundTimeout()
 
       const body: Record<string, unknown> = {
         model: context.subAgentModel ?? context.model,
@@ -123,6 +132,19 @@ export async function callSubAgentWithTools(
 
       const data = await response.json()
       const msg = data.choices?.[0]?.message
+
+      // 真实回传每轮 Token 用量，修复后台实例与统计面板永久显示 0 的断链问题
+      if (data.usage) {
+        onChunk?.({
+          usage: {
+            promptTokens: Number(data.usage.prompt_tokens) || 0,
+            completionTokens: Number(data.usage.completion_tokens) || 0,
+            totalTokens: Number(data.usage.total_tokens) || ((Number(data.usage.prompt_tokens) || 0) + (Number(data.usage.completion_tokens) || 0)),
+            promptCacheHitTokens: Number(data.usage.prompt_cache_hit_tokens) || undefined,
+            promptCacheMissTokens: Number(data.usage.prompt_cache_miss_tokens) || undefined,
+          }
+        })
+      }
 
       // 上下文压缩 — 读取本轮 usage，复用主 Agent 四档压缩（soft 通知 / snip 裁剪 / compact+force LLM 摘要）
       // 阈值取 agentConfig.contextWindow（与主 Agent 同服务商同窗口），1M 大窗口下自然不触发，小窗口自动生效
@@ -156,29 +178,32 @@ export async function callSubAgentWithTools(
         return finalContent
       }
 
-      // 有工具调用 → 执行工具并继续循环
-      messages.push({
+      // 有工具调用 → 保留 reasoning_content（DeepSeek 思考+工具模式硬约束，缺省会 400）并并行执行工具
+      const assistantSubMsg: SubMessage = {
         role: 'assistant',
         content: msg.content || '',
         tool_calls: msg.tool_calls
-      })
+      }
+      if (context.subAgentReasoningEffort && context.subAgentReasoningEffort !== 'off') {
+        assistantSubMsg.reasoning_content = typeof msg.reasoning_content === 'string' ? msg.reasoning_content : ''
+      }
+      messages.push(assistantSubMsg)
 
       // 专家中间思考产出（若存在）
       if (msg.content && msg.content.trim()) {
         pushEvent('message', msg.content.trim().slice(0, 300))
       }
 
-      // 逐个执行工具调用
+      // 阶段 1：串行权限评估（弹窗确认不可并发碰撞），收集待执行的已放行调用
+      const approvedCalls: ToolCall[] = []
+      const deniedMessages = new Map<string, string>()
+
       for (const tc of msg.tool_calls) {
         const toolName = tc.function.name
         const subAgentDisplayName = `${toolName}（子Agent）`
         let args: Record<string, unknown> = {}
         try { args = JSON.parse(tc.function.arguments) } catch { /* keep empty */ }
 
-        // ── 权限检查 — 与主链路（tool-execution.ts → checkPermissions）同规则源 ──
-        // 此前子 Agent 直接执行工具绕过了审批闸门；此处补齐同样的决策：
-        //   deny → 拒绝；ask → 弹窗确认（拒绝后写入会话级缓存，无确认渠道时 fail-closed 拒绝）
-        // 文案与主链路 tool-permissions.ts 严格一致（错误文案会进入 API 消息前缀，不可漂移）
         const permDecision = evaluate(resolveSubAgentPermConfig(context), toolName, extractSubject(toolName, args))
         if (permDecision !== 'allow') {
           let denialReason: string
@@ -195,7 +220,6 @@ export async function callSubAgentWithTools(
               .join(', ')
             const confirmed = await context.requestConfirmation(toolName, `工具: ${toolLabel}\n参数: ${argSummary || '(无)'}`)
             if (confirmed) {
-              // 用户确认放行 — denialReason 置空，落到下方正常执行逻辑
               denialReason = ''
             } else {
               shouldRemember = true
@@ -212,55 +236,69 @@ export async function callSubAgentWithTools(
             }
             onChunk?.({ toolResult: deniedResult, toolStatus: 'done', toolName: subAgentDisplayName })
             pushEvent('toolResult', `权限拦截：${denialReason}`)
-            // 保持 tool_calls 配对完整 — 缺 tool 结果消息会导致下一轮 API 400
-            messages.push({ role: 'tool', content: `Error: ${denialReason}`, tool_call_id: tc.id })
+            deniedMessages.set(tc.id, `Error: ${denialReason}`)
             continue
           }
         }
 
-        const subAgentToolCall: ToolCall = { id: tc.id, name: subAgentDisplayName, arguments: args }
-        onChunk?.({ toolStatus: 'calling', toolName: subAgentDisplayName, toolCall: subAgentToolCall })
-
-        // 推送专家工具调用事件
+        const parsedCall: ToolCall = { id: tc.id, name: toolName, arguments: args }
+        approvedCalls.push(parsedCall)
+        onChunk?.({ toolStatus: 'calling', toolName: subAgentDisplayName, toolCall: { id: tc.id, name: subAgentDisplayName, arguments: args } })
         const argsSummary = Object.entries(args).slice(0, 3).map(([k, v]) => `${k}: ${typeof v === 'string' ? v.slice(0, 80) : JSON.stringify(v)?.slice(0, 80)}`).join(', ')
         pushEvent('tool', `调用工具 ${toolName}`, argsSummary || '(无参数)')
+      }
 
-        const tool = toolInstances.find(t => t.definition.name === toolName)
-        let result: ToolResult
-        if (tool) {
-          const toolCallObj: ToolCall = { id: tc.id, name: toolName, arguments: args }
-          try {
-            result = await tool.execute(toolCallObj, onChunk, controller.signal, context)
-          } catch (e) {
-            result = {
-              toolCallId: tc.id, toolName, content: `工具执行出错：${(e as Error).message}`,
-              success: false, error: (e as Error).message
-            }
-          }
-        } else {
-          result = {
-            toolCallId: tc.id, toolName,
-            content: `工具 ${toolName} 未注册，无法执行`,
+      // 阶段 2：按冲突泳道并行执行全部已放行工具（释放 V4.1-Flash-1214 原生并行工具调用吞吐）
+      const settledBatch = await runParallelToolBatch(approvedCalls, async (tc): Promise<ToolResult> => {
+        const tool = toolInstances.find(t => t.definition.name === tc.name)
+        if (!tool) {
+          return {
+            toolCallId: tc.id, toolName: tc.name,
+            content: `工具 ${tc.name} 未注册，无法执行`,
             success: false, error: '工具未注册'
           }
         }
+        try {
+          return await tool.execute(tc, onChunk, controller.signal, context)
+        } catch (e) {
+          return {
+            toolCallId: tc.id, toolName: tc.name,
+            content: `工具执行出错：${(e as Error).message}`,
+            success: false, error: (e as Error).message
+          }
+        }
+      })
 
-        // 推送专家工具结果事件
+      const executedById = new Map<string, string>()
+      for (let i = 0; i < approvedCalls.length; i++) {
+        const tc = approvedCalls[i]
+        const subAgentDisplayName = `${tc.name}（子Agent）`
+        const settled = settledBatch[i]
+        const result: ToolResult = settled.status === 'fulfilled'
+          ? settled.value
+          : {
+              toolCallId: tc.id, toolName: tc.name,
+              content: `工具执行出错：${settled.reason instanceof Error ? settled.reason.message : String(settled.reason)}`,
+              success: false,
+              error: settled.reason instanceof Error ? settled.reason.message : String(settled.reason)
+            }
+
         const resultSummary = result.success
           ? (result.content?.slice(0, 150) || '执行成功')
           : `执行失败：${result.error || '未知错误'}`
         pushEvent('toolResult', resultSummary)
+        onChunk?.({ toolResult: { ...result, toolName: subAgentDisplayName }, toolStatus: 'done', toolName: subAgentDisplayName })
 
-        // 覆盖 toolName 为子 Agent 显示名，确保与 calling chunk 的名称一致
-        const subAgentResult: ToolResult = { ...result, toolName: subAgentDisplayName }
-        onChunk?.({ toolResult: subAgentResult, toolStatus: 'done', toolName: subAgentDisplayName })
-
-        // 截断超长结果防止上下文溢出
         const truncated = result.content.length > MAX_SUB_TOOL_RESULT
           ? result.content.slice(0, MAX_SUB_TOOL_RESULT) + '\n[...子 Agent 结果已截断]'
           : result.content
+        executedById.set(tc.id, truncated)
+      }
 
-        messages.push({ role: 'tool', content: truncated, tool_call_id: tc.id })
+      // 阶段 3：严格按 msg.tool_calls 原始顺序回写 tool 结果（保持 tool_call_id 配对与顺序一致）
+      for (const tc of msg.tool_calls) {
+        const content = deniedMessages.get(tc.id) ?? executedById.get(tc.id) ?? 'Error: 工具执行结果缺失'
+        messages.push({ role: 'tool', content, tool_call_id: tc.id })
       }
     }
 
@@ -294,6 +332,15 @@ export async function callSubAgentWithTools(
     }
 
     const finalData = await finalResponse.json()
+    if (finalData.usage) {
+      onChunk?.({
+        usage: {
+          promptTokens: Number(finalData.usage.prompt_tokens) || 0,
+          completionTokens: Number(finalData.usage.completion_tokens) || 0,
+          totalTokens: Number(finalData.usage.total_tokens) || ((Number(finalData.usage.prompt_tokens) || 0) + (Number(finalData.usage.completion_tokens) || 0)),
+        }
+      })
+    }
     const finalContent = finalData.choices?.[0]?.message?.content || '(子 Agent 未返回最终内容)'
     pushEvent('finished', '专家已完成任务，返回最终结果', undefined, finalContent)
     return finalContent

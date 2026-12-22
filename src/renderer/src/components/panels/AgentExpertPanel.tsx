@@ -43,7 +43,7 @@ export function AgentExpertPanel(): React.ReactElement | null {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={() => setShowAgentPanel(false)}
     >
       <div
@@ -51,24 +51,24 @@ export function AgentExpertPanel(): React.ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="accent-tile flex h-9 w-9 items-center justify-center rounded-panel shadow-lg shadow-accent/20">
-              <Users size={16} className="text-white" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-bg-surface-soft text-accent">
+              <Users size={16} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-text-primary">AI 专家库</h2>
-              <p className="text-xs text-text-muted">254 位专家 · 17 个部门 · 一键激活</p>
+              <h2 className="text-[15px] font-semibold text-text-primary">专家模板库</h2>
+              <p className="mt-0.5 text-xs text-text-muted">254 套角色提示词模板 · 17 个领域 · 按需启用</p>
             </div>
           </div>
-          <button onClick={() => setShowAgentPanel(false)} className="icon-btn rounded-card p-1.5">
+          <button type="button" onClick={() => setShowAgentPanel(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭">
             <X size={16} />
           </button>
         </div>
 
         <div className="flex min-h-0 flex-1">
           {/* 左侧：部门列表 */}
-          <nav className="glass w-52 flex-shrink-0 border-r border-border-subtle overflow-y-auto p-2">
+          <nav className="w-52 flex-shrink-0 overflow-y-auto border-r border-border-subtle bg-bg-surface-soft p-2">
             <div className="mb-2 px-2">
               <div className="flex items-center gap-1.5 rounded-card border border-border bg-bg-input px-3 py-1.5">
                 <Search size={13} className="text-text-muted" />
@@ -208,8 +208,10 @@ function AgentCard({ agent, isActive, onActivate }: { agent: AgentExpert; isActi
   const divInfo = AGENT_DIVISIONS.find(d => d.key === agent.division)
   return (
     <div
-      className={`ios-card flex items-start gap-3 p-3 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] cursor-pointer ${
-        isActive ? 'border-accent/40 shadow-glow' : ''
+      className={`flex cursor-pointer items-start gap-3 rounded-card border p-3.5 transition-colors ${
+        isActive
+          ? 'border-accent/40 bg-accent/[0.04]'
+          : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
       }`}
       onClick={() => onActivate(agent)}
     >

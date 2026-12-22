@@ -67,20 +67,23 @@
 .msg--user:first-child {
   margin-top: 0;
 }
-/* 用户消息 — 从"聊天 App 气泡"弱化为安静的中性引用块：
-   去主题色底、收圆角与内距，让会话流的视觉重心回到 AI 正文上 */
+/* 用户消息 — 温润干净浅底卡片，去 3D 浮雕渐变与阴影 */
 .msg--user .msg__body {
   display: inline-block;
   max-width: 100%;
-  padding: 8px 12px;
-  border-radius: 8px 8px 8px 2px;
-  background: var(--bg-elevated);
-  border: 0.5px solid var(--border-subtle);
+  padding: 11px 16px;
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 14.5px;
+  line-height: 1.62;
   word-wrap: break-word;
   overflow-wrap: break-word;
+}
+.dark .msg--user .msg__body {
+  background: var(--bg-surface-soft);
+  border-color: var(--border-subtle);
 }
 .msg--user .msg__text {
   white-space: pre-wrap;
@@ -88,12 +91,12 @@
 }
 .msg--assistant .msg__body {
   padding: 4px 0;
-  font-size: 16px;
-  line-height: 1.7;
+  font-size: 15.5px;
+  line-height: 1.72;
   color: var(--text-primary);
 }
 .msg--assistant .msg__body .markdown-body {
-  font-size: 16px;
+  font-size: 15.5px;
 }
 .msg--process-only .msg__body,
 .msg--process-with-text .msg__body {

@@ -22,6 +22,11 @@ export function setAllowedWriteRoots(roots: string[]): void {
     .filter((v, i, arr) => arr.indexOf(v) === i)
 }
 
+/** 追加允许写入的根目录（后台 Agent 不覆盖主会话白名单） */
+export function addAllowedWriteRoots(roots: string[]): void {
+  setAllowedWriteRoots([...allowedWriteRoots, ...roots])
+}
+
 /** 获取允许写入的根目录 */
 export function getAllowedWriteRoots(): string[] {
   return [...allowedWriteRoots]
@@ -40,9 +45,12 @@ export function checkWriteAccess(filePath: string): { allowed: boolean; reason?:
   // 无白名单时默认允许（向后兼容）
   if (allowedWriteRoots.length === 0) return { allowed: true }
 
+  const isWin = process.platform === 'win32'
+  const normCmp = isWin ? normalized.toLowerCase() : normalized
   for (const root of allowedWriteRoots) {
+    const rootCmp = isWin ? root.toLowerCase() : root
     // 确保 root 是目录边界 — normalized 必须以 root 开头且后面是路径分隔符或恰好等于 root
-    if (normalized === root || normalized.startsWith(root + '\\') || normalized.startsWith(root + '/')) {
+    if (normCmp === rootCmp || normCmp.startsWith(rootCmp + '\\') || normCmp.startsWith(rootCmp + '/')) {
       return { allowed: true }
     }
   }
@@ -122,7 +130,7 @@ const INTERNAL_IP_PATTERNS = [
   /^\[?::1\]?$/,                     // IPv6 回环（带可选方括号）
   /^\[?fe80:/i,                      // IPv6 链路本地
   /^\[?fc00:/i,                      // IPv6 唯一本地地址
-  /^\[?fd/i,                         // IPv6 本地地址
+  /^\[?fd[0-9a-f]{0,2}:/i,           // IPv6 本地地址（必须含冒号，避免误杀 fd.io 等合法域名）
 ]
 
 /** 内网主机名 */

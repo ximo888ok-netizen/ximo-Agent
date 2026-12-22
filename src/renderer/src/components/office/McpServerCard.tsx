@@ -15,33 +15,34 @@ interface McpServerCardProps {
 export function McpServerCard({ server, expanded, onToggleExpand, onToggle, onDelete }: McpServerCardProps): React.ReactElement {
   return (
     <div
-      className={`group rounded-card border transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+      className={`group rounded-card border transition-colors ${
         server.enabled
-          ? 'border-border-subtle bg-bg-hover-soft'
-          : 'border-border-subtle-soft bg-bg-elevated-soft opacity-60'
+          ? 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
+          : 'border-border-subtle bg-bg-surface-soft opacity-60'
       }`}
     >
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
         {/* 展开/折叠 */}
         <button
+          type="button"
           onClick={onToggleExpand}
-          className="text-text-muted hover:text-text-primary transition-colors active:scale-[0.97]"
+          className="text-text-muted transition-colors hover:text-text-primary"
         >
-          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
 
         {/* 传输方式图标 */}
-        <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-control ${
+        <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-control ${
           server.transport === 'stdio'
-            ? 'bg-blue-500/10 text-blue-400'
-            : 'bg-purple-500/10 text-purple-400'
+            ? 'bg-state-info/10 text-state-info'
+            : 'bg-accent/10 text-accent'
         }`}>
-          {server.transport === 'stdio' ? <Terminal size={11} /> : <Globe size={11} />}
+          {server.transport === 'stdio' ? <Terminal size={13} /> : <Globe size={13} />}
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-text-primary truncate">{server.name}</p>
-          <p className="text-caption text-text-muted truncate">
+          <p className="truncate text-[13px] font-medium text-text-primary">{server.name}</p>
+          <p className="truncate font-mono text-caption text-text-muted">
             {server.transport === 'stdio'
               ? `${server.command || ''} ${(server.args || []).join(' ')}`
               : server.url || ''
@@ -50,34 +51,36 @@ export function McpServerCard({ server, expanded, onToggleExpand, onToggle, onDe
         </div>
 
         {/* 传输标签 */}
-        <span className={`rounded-control px-1.5 py-0.5 text-caption font-medium uppercase ${
+        <span className={`rounded-control px-2 py-0.5 font-mono text-caption font-medium uppercase ${
           server.transport === 'stdio'
-            ? 'bg-blue-500/10 text-blue-400'
-            : 'bg-purple-500/10 text-purple-400'
+            ? 'bg-state-info/10 text-state-info'
+            : 'bg-accent/10 text-accent'
         }`}>
           {server.transport}
         </span>
 
         {/* 启用/禁用 */}
         <button
+          type="button"
           onClick={() => onToggle(server.id)}
-          className={`icon-btn rounded-control p-1 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+          className={`icon-btn rounded-control p-1.5 transition-colors ${
             server.enabled
               ? 'text-state-success hover:bg-state-success/10'
               : 'text-text-muted hover:bg-bg-hover'
           }`}
           title={server.enabled ? '已启用 — 点击禁用' : '已禁用 — 点击启用'}
         >
-          <Power size={11} />
+          <Power size={13} />
         </button>
 
         {/* 删除 */}
         <button
+          type="button"
           onClick={() => onDelete(server.id)}
-          className="icon-btn rounded-control p-1 text-text-muted opacity-0 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:text-state-error group-hover:opacity-100"
+          className="icon-btn rounded-control p-1.5 text-text-muted opacity-0 transition-opacity hover:text-state-error group-hover:opacity-100"
           title="删除"
         >
-          <Trash2 size={11} />
+          <Trash2 size={13} />
         </button>
       </div>
 

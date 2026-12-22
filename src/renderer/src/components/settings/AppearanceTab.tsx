@@ -46,10 +46,11 @@ export function AppearanceTab({
         <div className="grid grid-cols-3 gap-2">
           {(['sm', 'md', 'lg'] as FontSize[]).map((fs) => (
             <button
+              type="button"
               key={fs}
               onClick={() => update({ fontSize: fs })}
               className={`rounded-card border p-3 text-center transition-colors ${
-                local.fontSize === fs ? 'border-accent bg-accent/10' : 'border-border bg-bg-elevated hover:border-border-hover'
+                local.fontSize === fs ? 'border-accent/45 bg-accent/10' : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
               }`}
             >
               <p className={`font-medium ${local.fontSize === fs ? 'text-accent' : 'text-text-primary'}`} style={{ fontSize: fs === 'sm' ? '13px' : fs === 'md' ? '15px' : '17px' }}>
@@ -69,18 +70,20 @@ export function AppearanceTab({
         </div>
         <div className="grid grid-cols-2 gap-2">
           <button
+            type="button"
             onClick={() => update({ theme: 'light' })}
             className={`rounded-card border p-3 text-center transition-colors ${
-              local.theme === 'light' ? 'border-accent bg-accent/10' : 'border-border bg-bg-elevated hover:border-border-hover'
+              local.theme === 'light' ? 'border-accent/45 bg-accent/10' : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
             }`}
           >
             <Sun size={16} className={`mx-auto ${local.theme === 'light' ? 'text-accent' : 'text-text-muted'}`} />
             <p className={`mt-1 text-xs font-medium ${local.theme === 'light' ? 'text-accent' : 'text-text-primary'}`}>浅色</p>
           </button>
           <button
+            type="button"
             onClick={() => update({ theme: 'dark' })}
             className={`rounded-card border p-3 text-center transition-colors ${
-              local.theme === 'dark' ? 'border-accent bg-accent/10' : 'border-border bg-bg-elevated hover:border-border-hover'
+              local.theme === 'dark' ? 'border-accent/45 bg-accent/10' : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
             }`}
           >
             <Moon size={16} className={`mx-auto ${local.theme === 'dark' ? 'text-accent' : 'text-text-muted'}`} />
@@ -98,16 +101,17 @@ export function AppearanceTab({
         <div className="flex flex-wrap items-center gap-2">
           {THEME_PRESETS.map((preset) => (
             <button
+              type="button"
               key={preset.value}
               onClick={() => update({ themeColor: preset.value })}
-              className={`h-8 w-8 rounded-full transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
-                local.themeColor.toLowerCase() === preset.value.toLowerCase() ? 'ring-2 ring-offset-2 ring-offset-bg-surface' : 'hover:scale-110'
+              className={`h-8 w-8 rounded-full border border-border-subtle transition-transform ${
+                local.themeColor.toLowerCase() === preset.value.toLowerCase() ? 'ring-2 ring-accent/40 ring-offset-2 ring-offset-bg-surface' : 'hover:scale-105'
               }`}
-              style={{ backgroundColor: preset.value, boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}
+              style={{ backgroundColor: preset.value }}
               title={preset.name}
             >
               {local.themeColor.toLowerCase() === preset.value.toLowerCase() && (
-                <CheckCircle2 size={13} className="mx-auto drop-shadow" style={{ color: readableOn(preset.value) }} />
+                <CheckCircle2 size={13} className="mx-auto" style={{ color: readableOn(preset.value) }} />
               )}
             </button>
           ))}

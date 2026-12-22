@@ -89,9 +89,23 @@ export class FileSearchTool implements Tool {
     }
 
     const normalized = normalize(resolve(dirPath))
-    const fileTypes = fileTypesStr ? fileTypesStr.split(',').map((t) => t.trim().toLowerCase()) : []
+    const fileTypes = fileTypesStr
+      ? fileTypesStr
+          .split(',')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean)
+          .map((t) => (t.startsWith('.') ? t : `.${t}`))
+      : []
 
     onChunk?.({ toolStatus: 'calling', toolName: 'file_search' })
+
+    // 显式校验目标路径存在，避免不存在目录静默返回"未找到匹配"
+    let rootStat
+    try {
+      rootStat = await stat(normalized)
+    } catch {
+      return this.error(toolCall.id, `路径不存在或无法访问：${normalized}`)
+    }
 
     let regex: RegExp
     try {
@@ -104,7 +118,11 @@ export class FileSearchTool implements Tool {
     const matches: SearchMatch[] = []
 
     try {
-      await this.searchDir(normalized, regex, fileTypes, maxResults * 2, matches, signal)
+      if (rootStat.isFile()) {
+        await this.searchFile(normalized, regex, maxResults * 2, matches)
+      } else {
+        await this.searchDir(normalized, regex, fileTypes, maxResults * 2, matches, signal)
+      }
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
         return this.error(toolCall.id, '操作已取消')

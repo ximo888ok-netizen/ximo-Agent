@@ -61,18 +61,22 @@ export function ComponentPicker(): React.ReactElement {
   return (
     <div className="relative" ref={ref}>
       <button
+        type="button"
         onClick={() => { setOpen(!open); setSearch(''); setCategory(null) }}
-        className={`chip flex items-center gap-1 px-2 py-0.5 text-caption transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95 ${
-          selectedComponentIds.length > 0
-            ? 'border-accent/30 text-accent bg-accent/10'
-            : open
-              ? 'border-accent/40 text-accent bg-accent/8'
-              : 'text-text-muted hover:text-text-secondary'
+        className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border px-2 text-xs font-medium transition-colors duration-fast active:scale-95 ${
+          selectedComponentIds.length > 0 || open
+            ? 'border-accent/25 bg-accent/10 text-accent'
+            : 'border-transparent text-text-muted hover:bg-bg-hover hover:text-text-primary'
         }`}
         title="选择 UI 组件"
       >
-        <Box size={13} />
-        组件{selectedComponentIds.length > 0 ? `(${selectedComponentIds.length})` : ''}
+        <Box size={13.5} />
+        <span>组件</span>
+        {selectedComponentIds.length > 0 && (
+          <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent/15 px-1 font-mono text-[10px] tabular-nums text-accent">
+            {selectedComponentIds.length}
+          </span>
+        )}
       </button>
 
       {/* 组件选择弹出面板 */}

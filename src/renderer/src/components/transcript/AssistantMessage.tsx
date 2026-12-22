@@ -5,6 +5,7 @@ import { memo, useState, useRef, useEffect, useCallback, createContext, useConte
 import { ChevronRight, Brain } from 'lucide-react'
 import type { AssistantItem, LiveStream } from '@renderer/lib/transcriptTypes'
 import { MarkdownRenderer } from '@renderer/components/markdown/MarkdownRenderer'
+import { ModelLogo } from '@renderer/components/shared/ModelLogo'
 import { ReasoningBody } from './ReasoningText'
 
 interface AssistantMessageProps {
@@ -72,8 +73,13 @@ export const AssistantMessage = memo(function AssistantMessage({
       {(hasText || hasReasoning || isWaitingFirstToken) && (
         <div className="msg-byline">
           <span className="msg-byline__dot" aria-hidden />
-          <span className="msg-byline__name">ximo</span>
-          {shown.model && <span className="msg-byline__model">{shown.model}</span>}
+          <span className="msg-byline__name">Ximo</span>
+          {shown.model && (
+            <span className="msg-byline__model inline-flex items-center gap-1">
+              <ModelLogo model={shown.model} size={11.5} />
+              <span>{shown.model}</span>
+            </span>
+          )}
         </div>
       )}
       {hasReasoning && (

@@ -189,7 +189,11 @@ export function partitionTurnItems(
       pushProcess(item)
       continue
     }
-    const hasReasoning = Boolean(item.reasoning || (liveId === item.id && liveHasReasoning))
+    // liveTextOnly 占位项只承接流式正文 —— 推理已由有序事件流拆片输出，
+    // 绝不能再因 liveId === item.id 把整段 live.reasoning 重复塞进过程区！
+    const hasReasoning = Boolean(
+      item.reasoning || (!item.liveTextOnly && liveId === item.id && liveHasReasoning),
+    )
     const hasAnswer = item.text.trim() !== '' || (liveId === item.id && liveHasAnswerText)
 
     if (hasAnswer) {

@@ -1,6 +1,7 @@
 import type { Tool } from './Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
 import { addKnowledge, searchKnowledge, listKnowledge, updateKnowledge, deleteKnowledge } from '@main/KnowledgeStore'
+import { searchMountedFolders } from '@main/MemoryLake/folder-indexer'
 import type { Mode } from '@shared/types'
 
 /**
@@ -105,13 +106,16 @@ export class KnowledgeTool implements Tool {
 
     const page = (toolCall.arguments.page as number) ?? 1
     const pageSize = (toolCall.arguments.page_size as number) ?? 10
-    const result = await searchKnowledge(mode, query, page, pageSize)
+    const [result, mountedHits] = await Promise.all([
+      searchKnowledge(mode, query, page, pageSize),
+      page === 1 ? searchMountedFolders(query, 4) : Promise.resolve([]),
+    ])
 
-    if (result.results.length === 0) {
+    if (result.results.length === 0 && mountedHits.length === 0) {
       return {
         toolCallId: toolCall.id,
         toolName: 'knowledge',
-        content: `未找到与 "${query}" 相关的知识条目。`,
+        content: `未找到与 "${query}" 相关的知识条目或本地挂载文档。`,
         success: true,
         displayType: 'text'
       }
@@ -119,13 +123,20 @@ export class KnowledgeTool implements Tool {
 
     const lines = result.results.map((r, i) => {
       const tags = r.tags.length > 0 ? ` [${r.tags.join(', ')}]` : ''
-      return `### ${i + 1}. ${r.title}${tags}\n**ID**: ${r.id} | **相关性**: ${r.score.toFixed(2)} | **来源**: ${r.source}\n\n${r.content}`
+      return `### ${i + 1}. ${r.title}${tags}\n**ID**: ${r.id} | **RRF 相关性**: ${r.score.toFixed(2)} | **来源**: ${r.source}\n\n${r.content}`
     })
+
+    if (mountedHits.length > 0) {
+      const mountedLines = mountedHits.map((h, idx) =>
+        `### 本地挂载 ${idx + 1}. ${h.relPath}\n**路径**: \`${h.filePath}\` | **语义相关性**: ${h.score.toFixed(2)}\n\n${h.content}`
+      )
+      lines.push(...mountedLines)
+    }
 
     return {
       toolCallId: toolCall.id,
       toolName: 'knowledge',
-      content: `🔍 搜索 "${query}" — 共 ${result.total} 条结果（第 ${result.page}/${result.totalPages} 页）\n\n${lines.join('\n\n---\n\n')}`,
+      content: `🔍 混合检索 "${query}" — 知识库 ${result.total} 条${mountedHits.length ? ` + 本地挂载目录 ${mountedHits.length} 条` : ''}（第 ${result.page}/${result.totalPages} 页）\n\n${lines.join('\n\n---\n\n')}`,
       success: true,
       displayType: 'text'
     }

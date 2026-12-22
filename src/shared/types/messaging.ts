@@ -69,14 +69,22 @@ export interface Conversation {
   projectPath?: string
   /** 会话累计总 token 消耗 */
   totalTokens?: number
-  /** 会话累计 prompt token 数（用于计算缓存命中率） */
+  /** 会话累计输入（prompt）token 数 */
   promptTokens?: number
+  /** 会话累计输出（completion）token 数 */
+  completionTokens?: number
   /** 会话累计缓存命中 token — 不随压缩重置（D1） */
   cacheHitTokens?: number
   /** 会话累计缓存未命中 token — 不随压缩重置（D1） */
   cacheMissTokens?: number
-  /** 上下文窗口 token 累计 — 每轮 API 调用的 total_tokens 累加值 */
+  /** 当前上下文窗口占用（最新一轮的输入+输出 tokens） */
   contextTokens?: number
+  /** 最近一次生成的输出速率（tokens / sec） */
+  lastTokensPerSec?: number
+  /** 最近一次生成的首字延迟（TTFT, ms） */
+  lastFirstTokenMs?: number
+  /** 最近一次用量是否为本地估算兜底（第三方端点未返回 usage 时为 true） */
+  usageEstimated?: boolean
 }
 
 export interface ApiMessage {
@@ -110,6 +118,8 @@ export interface ChatRequest {
   providerId?: string
   /** 长任务模式 — 开启后注入长任务执行协议，持续工作直到满足用户需求 */
   longTask?: boolean
+  /** 持续模式（Codex Persistent Mode）— 锁定高自治循环与自主复核闭环 */
+  persistentMode?: boolean
   /** 默认决策覆盖（无人值守场景）— 主机显式注入 'deny'：权限清单未匹配的工具
    *  直接拒绝而非回退 'ask'（fail-closed 下 ask≈永久不可用，必须显式声明并留日志）。
    *  主应用不设置此字段，保持各模式原生回退语义。 */
@@ -129,6 +139,21 @@ export interface StreamChunk {
     promptCacheHitTokens?: number
     /** D3 normaliseUsage — 缓存未命中 token（派生或直报） */
     promptCacheMissTokens?: number
+    /** 本轮输出生成速率（tokens / sec） */
+    tokensPerSec?: number
+    /** 首字延迟（TTFT, ms） */
+    firstTokenMs?: number
+    /** 本轮流式总耗时（ms） */
+    elapsedMs?: number
+    /** 第三方端点未返回 usage 时的本地估算标记 */
+    estimated?: boolean
+  }
+  /** 流式实时速度遥测（每 ~250ms 推送一次实时输出 token 与 tok/s） */
+  streamMetrics?: {
+    completionTokens: number
+    tokensPerSec: number
+    firstTokenMs: number
+    elapsedMs: number
   }
   /** D2 PrefixShape 哈希诊断 — cache miss 原因归因 */
   cacheDiagnostics?: CacheDiagnostics
@@ -185,5 +210,13 @@ export interface StreamChunk {
     constraints: string[]
     /** 建议的任务阶段 */
     phases: string[]
+  }
+  /** 持续模式实时阶段状态（驱动输入框上方「∞ 处理中 X秒」悬浮胶囊） */
+  persistentState?: {
+    phase: 'working' | 'verifying' | 'continuing' | 'resting'
+    pass: number
+    maxPasses: number
+    startedAt: number
+    label?: string
   }
 }

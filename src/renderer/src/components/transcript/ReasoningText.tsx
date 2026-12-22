@@ -110,7 +110,7 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
   const showToggle = overflowing || text.length > 800
 
   return (
-    <>
+    <div className="reasoning-block">
       <div className="reasoning-body">
         <div
           ref={clampRef}
@@ -133,7 +133,7 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
           {expanded ? '收起思考链' : '展开全部思考链'}
         </button>
       )}
-    </>
+    </div>
   )
 }
 

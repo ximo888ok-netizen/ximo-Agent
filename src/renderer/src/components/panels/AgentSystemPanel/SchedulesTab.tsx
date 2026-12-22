@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Clock, Plus, Trash2, Loader2, CalendarClock, CheckCircle2, XCircle, PauseCircle, PlayCircle, Webhook, Sunrise } from 'lucide-react'
+import { Clock, Plus, Trash2, Loader2, CalendarClock, CheckCircle2, XCircle, PauseCircle, PlayCircle, Webhook, Sunrise, Copy, Check, RefreshCw } from 'lucide-react'
 import type { AgentSchedule, ScheduleDraft, ScheduleKind } from '@shared/agent-schedule'
 import type { AgentDefinition } from '@shared/agent-definition'
 import { describeSchedule } from '@shared/agent-schedule'
+import { ImBridgeCard } from './ImBridgeCard'
 
 interface SchedulesTabProps {
   schedules: AgentSchedule[]
@@ -10,10 +11,12 @@ interface SchedulesTabProps {
   loading: boolean
   creating: boolean
   paused: boolean
+  webhookInfo?: { url: string; token: string; running: boolean } | null
   onTogglePause: () => void
   onCreate: (draft: ScheduleDraft) => void
   onDelete: (id: string) => void
   onToggle: (schedule: AgentSchedule) => void
+  onRotateWebhook?: () => void
 }
 
 const KIND_LABELS: Record<ScheduleKind, string> = {
@@ -23,8 +26,9 @@ const KIND_LABELS: Record<ScheduleKind, string> = {
 }
 
 /** 定时任务 Tab — 到点自动派发给绑定的 Agent 定义执行 */
-export function SchedulesTab({ schedules, definitions, loading, creating, paused, onTogglePause, onCreate, onDelete, onToggle }: SchedulesTabProps): React.ReactElement {
+export function SchedulesTab({ schedules, definitions, loading, creating, paused, webhookInfo, onTogglePause, onCreate, onDelete, onToggle, onRotateWebhook }: SchedulesTabProps): React.ReactElement {
   const [showForm, setShowForm] = useState(false)
+  const [copiedWebhook, setCopiedWebhook] = useState(false)
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
   const [agentId, setAgentId] = useState('')
@@ -238,13 +242,53 @@ export function SchedulesTab({ schedules, definitions, loading, creating, paused
         ))
       )}
 
-      <div className="mt-1 flex items-start gap-1.5 rounded-card bg-bg-hover-soft px-3 py-2 text-caption text-text-muted">
-        <Webhook size={11} className="mt-0.5 shrink-0" />
-        <span>
-          Webhook 触发：向 <code className="text-text-secondary">http://127.0.0.1:17888/fire</code> 发 POST 请求
-          （body: <code className="text-text-secondary">{'{"agentId":"...","task":"..."}'}</code>，agentId 缺省用通用助手），即可从外部脚本 / 手机快捷指令拉起任务。
-        </span>
+      <div className="mt-1 flex flex-col gap-1.5 rounded-card border border-border-subtle bg-bg-surface-soft px-3 py-2.5 text-caption text-text-muted">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-medium text-text-secondary">
+            <Webhook size={12} className="text-accent" />
+            <span>Webhook 安全触发端点（Bearer 鉴权）</span>
+          </div>
+          {webhookInfo && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const cmd = `curl -X POST ${webhookInfo.url} -H "Content-Type: application/json" -H "Authorization: Bearer ${webhookInfo.token}" -d '{"task":"整理今日工作摘要"}'`
+                  void navigator.clipboard.writeText(cmd).then(() => {
+                    setCopiedWebhook(true)
+                    setTimeout(() => setCopiedWebhook(false), 1800)
+                  })
+                }}
+                className="flex items-center gap-1 rounded-control border border-border-subtle bg-bg-surface px-2 py-0.5 text-[11px] text-text-secondary hover:text-text-primary"
+                title="复制带鉴权头的 curl 示例"
+              >
+                {copiedWebhook ? <Check size={11} className="text-state-success" /> : <Copy size={11} />}
+                {copiedWebhook ? '已复制' : '复制 curl'}
+              </button>
+              {onRotateWebhook && (
+                <button
+                  type="button"
+                  onClick={onRotateWebhook}
+                  className="flex items-center gap-1 rounded-control border border-border-subtle bg-bg-surface px-2 py-0.5 text-[11px] text-text-secondary hover:text-text-primary"
+                  title="轮换 Bearer Token（旧令牌立即失效）"
+                >
+                  <RefreshCw size={10} />轮换令牌
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="font-mono text-[11px] text-text-muted">
+          POST <code className="text-text-primary">{webhookInfo?.url ?? 'http://127.0.0.1:17888/fire'}</code>
+          {webhookInfo?.token && (
+            <span className="ml-2">
+              · Bearer <code className="text-text-secondary">{webhookInfo.token.slice(0, 14)}…{webhookInfo.token.slice(-4)}</code>
+            </span>
+          )}
+        </div>
       </div>
+
+      <ImBridgeCard />
     </div>
   )
 }

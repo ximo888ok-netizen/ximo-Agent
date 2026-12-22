@@ -62,4 +62,7 @@ else
   echo "[ximo-os] 警告：resolved 启用失败，resolv.conf 兜底为 10.0.2.3"
 fi
 
+# 极简瘦身清理 — 移除文档/手册页/apt 缓存，保留 en_US 与 zh_CN 语言环境
+rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /var/cache/apt/archives/*.deb /var/lib/apt/lists/* 2>/dev/null || true
+
 echo "[ximo-os] postinstall 完成：ximo-host 用户就绪（shell=$NOLOGIN），服务经覆盖树软链启用"

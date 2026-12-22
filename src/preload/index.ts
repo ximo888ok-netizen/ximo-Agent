@@ -8,6 +8,7 @@ import { browserApi } from '../shared/preload-api/browser'
 import { computerApi } from '../shared/preload-api/computer'
 import { agentApi } from '../shared/preload-api/agent'
 import { hostApi } from '../shared/preload-api/host'
+import { innovationsApi } from '../shared/preload-api/innovations'
 
 // 通过 contextBridge 暴露安全的 API 给渲染进程
 // 内聚 API 组拆分至 ../shared/preload-api/，此处按原始键顺序展开合并（行为与类型不变）
@@ -20,6 +21,7 @@ const api = {
   ...computerApi,
   ...agentApi,
   ...hostApi,
+  ...innovationsApi,
   // 系统字体列表
   fonts: {
     list: (): Promise<string[]> => ipcRenderer.invoke('fonts:list')

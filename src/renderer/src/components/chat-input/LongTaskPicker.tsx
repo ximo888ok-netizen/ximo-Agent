@@ -37,7 +37,7 @@ export function LongTaskPicker(): React.ReactElement {
         onClick={() => setOpen(!open)}
         className={`chip flex items-center gap-1 px-2 py-0.5 text-caption font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95 ${
           longTask
-            ? 'border-accent/40 text-accent bg-accent/15 shadow-[0_0_10px_color-mix(in_srgb,var(--theme-color)_30%,transparent)]'
+            ? 'border-accent/40 text-accent bg-accent/12'
             : 'text-text-muted hover:text-text-secondary'
         }`}
         title="任务模式：标准（常规问答） / 长任务（复杂任务自动拆解，持续执行直到满足需求）"
@@ -49,7 +49,7 @@ export function LongTaskPicker(): React.ReactElement {
 
       {/* 向上展开的下拉面板 — 输入框位于底部，向下展开会超出可视区 */}
       {open && (
-        <div className="absolute bottom-full left-0 z-50 mb-1.5 w-44 rounded-b-panel rounded-t-control border border-border-subtle bg-bg-elevated shadow-glass animate-fade-scale">
+        <div className="popover-menu absolute bottom-full left-0 z-50 mb-1.5 w-44 overflow-hidden animate-fade-scale">
           <div className="px-3 py-1.5 text-caption text-text-muted border-b border-border-subtle">
             任务模式
           </div>

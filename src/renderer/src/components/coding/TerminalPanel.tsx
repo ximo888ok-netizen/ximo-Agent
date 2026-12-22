@@ -76,15 +76,15 @@ export function TerminalPanel({ command: agentCommand, output: agentOutput, cwd 
   }
 
   return (
-    <div className="border-t border-border-subtle shrink-0 glass">
-      <div className="bg-[#0d1117]/95">
+    <div className="shrink-0 border-t border-border-subtle">
+      <div style={{ background: 'var(--bg-obsidian-code, #11151d)' }}>
         {/* 终端标题栏 */}
-        <div className="flex items-center gap-1.5 px-4 py-1.5 border-b border-border-subtle-soft">
+        <div className="flex items-center gap-1.5 border-b border-border-subtle-soft px-4 py-1.5">
           <span className="h-2 w-2 rounded-full bg-state-error/80" />
-          <span className="h-2 w-2 rounded-full bg-yellow-500/80" />
+          <span className="h-2 w-2 rounded-full bg-state-warning/80" />
           <span className="h-2 w-2 rounded-full bg-state-success/80" />
           <span className="ml-2 text-caption text-text-muted">终端</span>
-          {agentCommand && <span className="ml-3 text-caption text-text-muted font-mono truncate">$ {agentCommand}</span>}
+          {agentCommand && <span className="ml-3 truncate font-mono text-caption text-text-muted">$ {agentCommand}</span>}
         </div>
         {/* 终端输出 */}
         <div ref={scrollRef} className="p-3 font-mono text-xs h-40 overflow-y-auto">
@@ -98,7 +98,7 @@ export function TerminalPanel({ command: agentCommand, output: agentOutput, cwd 
           {/* 用户手动执行的命令历史 */}
           {history.map((entry, i) => (
             <div key={i} className="mb-1">
-              <div className="text-blue-400">
+              <div className="text-state-info">
                 <span className="text-text-muted">$</span> {entry.command}
               </div>
               {entry.output && (

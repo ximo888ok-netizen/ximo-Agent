@@ -14,7 +14,7 @@ export function ScenarioPicker({ scenarios, selectedId, onSelect, onClose }: {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="absolute left-0 top-full z-50 mt-1 w-44 rounded-panel border border-border-subtle bg-bg-surface shadow-xl">
+      <div className="popover-menu absolute left-0 top-full z-50 mt-1 w-44">
         <div className="p-1.5">
           {/* 清除按钮 */}
           {selectedId && (
@@ -125,7 +125,7 @@ export function StylePicker({ styles, selectedId, onSelect, onClose }: {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="absolute left-0 top-full z-50 mt-1 w-72 rounded-panel border border-border-subtle bg-bg-surface shadow-xl">
+      <div className="popover-menu absolute left-0 top-full z-50 mt-1 w-72">
         <div className="p-2">
           <div className="relative mb-1.5">
             <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-text-muted" />

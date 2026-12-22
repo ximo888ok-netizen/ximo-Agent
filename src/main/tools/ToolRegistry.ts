@@ -34,6 +34,11 @@ export class ToolRegistry {
     return this.tools.has(name)
   }
 
+  /** 注销工具（MCP 重连清理旧客户端适配器时使用） */
+  unregister(name: string): void {
+    this.tools.delete(name)
+  }
+
 }
 
 /** 全局单例 */

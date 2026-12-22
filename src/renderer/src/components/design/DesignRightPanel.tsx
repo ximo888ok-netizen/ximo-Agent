@@ -12,20 +12,24 @@ export function DesignRightPanel({ hasConversation: _hasConversation }: { hasCon
   const [rightView, setRightView] = useState<'canvas' | 'templates'>('canvas')
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-border-subtle glass">
-      <div className="flex items-center gap-0.5 border-b border-border-subtle px-2 py-1.5 shrink-0">
-        <button
-          onClick={() => setRightView('canvas')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast ${rightView === 'canvas' ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-text-secondary hover:bg-bg-elevated-soft'}`}
-        >
-          <Eye size={13} />画布
-        </button>
-        <button
-          onClick={() => setRightView('templates')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast ${rightView === 'templates' ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-text-secondary hover:bg-bg-elevated-soft'}`}
-        >
-          <LayoutGrid size={13} />组件
-        </button>
+    <aside className="flex h-full w-full flex-col">
+      <div className="flex h-11 shrink-0 items-center border-b border-border-subtle bg-bg-surface px-2.5">
+        <div className="rail-tray flex w-full items-center gap-0.5 p-0.5">
+          <button
+            type="button"
+            onClick={() => setRightView('canvas')}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-control px-3 py-1 text-xs font-medium transition-colors ${rightView === 'canvas' ? 'rail-active font-semibold text-text-primary' : 'text-text-muted hover:text-text-primary'}`}
+          >
+            <Eye size={13} className={rightView === 'canvas' ? 'text-accent' : ''} />画布
+          </button>
+          <button
+            type="button"
+            onClick={() => setRightView('templates')}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-control px-3 py-1 text-xs font-medium transition-colors ${rightView === 'templates' ? 'rail-active font-semibold text-text-primary' : 'text-text-muted hover:text-text-primary'}`}
+          >
+            <LayoutGrid size={13} className={rightView === 'templates' ? 'text-accent' : ''} />组件
+          </button>
+        </div>
       </div>
 
       {rightView === 'templates' && (

@@ -4,17 +4,74 @@
  */
 
 import { ipcRenderer } from 'electron'
-import type { VirtualDesktopInfo, DesktopWindowInfo } from '@shared/types'
+import type {
+  VirtualDesktopInfo,
+  DesktopWindowInfo,
+  ComputerHistoryConfig,
+  ComputerHistoryEntry,
+  ComputerHistoryState,
+  HistoryClearRange,
+  ComputerUseDiagnosis,
+  AppIsolationMode,
+  IsolatedWindowCandidate,
+  IsolatedAppSession,
+  IsolatedActionResult,
+} from '@shared/types'
 
 export const computerApi = {
-  // 操控电脑（pi-computer-use）启停
+  // 操控电脑（pi-computer-use）启停、诊断与紧急停止
   computerUse: {
     start: (): Promise<{ success: boolean; running: boolean; error?: string }> =>
       ipcRenderer.invoke('computer-use:start'),
     stop: (): Promise<{ success: boolean; running: boolean }> =>
       ipcRenderer.invoke('computer-use:stop'),
     status: (): Promise<{ running: boolean }> =>
-      ipcRenderer.invoke('computer-use:status')
+      ipcRenderer.invoke('computer-use:status'),
+    diagnose: (): Promise<ComputerUseDiagnosis> =>
+      ipcRenderer.invoke('computer-use:diagnose'),
+    emergencyStop: (): Promise<{ success: boolean; running: boolean }> =>
+      ipcRenderer.invoke('computer-use:emergency-stop'),
+    previewOverlay: (): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke('computer-use:preview-overlay'),
+  },
+  // Windows 独立应用隔离舱（DeepSeek Harness 风格单独截取与后台操作，不抢屏幕）
+  appIsolation: {
+    listWindows: (): Promise<IsolatedWindowCandidate[]> =>
+      ipcRenderer.invoke('app-isolation:listWindows'),
+    getSessions: (): Promise<IsolatedAppSession[]> =>
+      ipcRenderer.invoke('app-isolation:getSessions'),
+    attach: (query: string, mode?: AppIsolationMode): Promise<{ ok: boolean; session?: IsolatedAppSession; error?: string }> =>
+      ipcRenderer.invoke('app-isolation:attach', query, mode),
+    launch: (executable: string, args?: string[], mode?: AppIsolationMode): Promise<{ ok: boolean; session?: IsolatedAppSession; error?: string }> =>
+      ipcRenderer.invoke('app-isolation:launch', executable, args, mode),
+    capture: (target?: string): Promise<IsolatedActionResult> =>
+      ipcRenderer.invoke('app-isolation:capture', target),
+    release: (target?: string): Promise<{ ok: boolean; releasedId?: string; error?: string }> =>
+      ipcRenderer.invoke('app-isolation:release', target),
+    releaseAll: (): Promise<{ ok: boolean; count: number }> =>
+      ipcRenderer.invoke('app-isolation:releaseAll'),
+  },
+  // 电脑历史记录（屏幕活动时间线与隐私权限）
+  computerHistory: {
+    getState: (): Promise<ComputerHistoryState> =>
+      ipcRenderer.invoke('computer-history:getState'),
+    updateConfig: (patch: Partial<ComputerHistoryConfig>): Promise<ComputerHistoryState> =>
+      ipcRenderer.invoke('computer-history:updateConfig', patch),
+    togglePause: (): Promise<ComputerHistoryState> =>
+      ipcRenderer.invoke('computer-history:togglePause'),
+    captureNow: (): Promise<{ entry: ComputerHistoryEntry | null; state: ComputerHistoryState }> =>
+      ipcRenderer.invoke('computer-history:captureNow'),
+    clear: (range: HistoryClearRange): Promise<ComputerHistoryState> =>
+      ipcRenderer.invoke('computer-history:clear', range),
+    deleteEntry: (id: string): Promise<ComputerHistoryState> =>
+      ipcRenderer.invoke('computer-history:deleteEntry', id),
+    buildAskPrompt: (entryId?: string): Promise<string> =>
+      ipcRenderer.invoke('computer-history:buildAskPrompt', entryId),
+    onUpdated: (callback: (state: ComputerHistoryState) => void): (() => void) => {
+      const handler = (_event: unknown, state: ComputerHistoryState): void => callback(state)
+      ipcRenderer.on('computer-history:updated', handler)
+      return () => ipcRenderer.removeListener('computer-history:updated', handler)
+    },
   },
   // Agent 隔离工作区（虚拟桌面）— 逻辑分组管理
   virtualDesktop: {

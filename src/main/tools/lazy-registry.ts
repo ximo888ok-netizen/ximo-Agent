@@ -140,6 +140,12 @@ const moduleFactories: Record<string, ToolFactory> = {
   agent_workspace: async () => {
     const { WslDesktopTool } = await import('./AgentWorkspace')
     return [new WslDesktopTool()]
+  },
+
+  // AgentSystem — 主对话直派后台 Agent 与多 Agent 协作编排
+  agent_system: async () => {
+    const { BackgroundAgentTool } = await import('./AgentSystem/BackgroundAgentTool')
+    return [new BackgroundAgentTool()]
   }
 }
 
@@ -150,13 +156,13 @@ const moduleFactories: Record<string, ToolFactory> = {
 const modeModules: Record<string, string[]> = {
   office: [
     'web_intelligence', 'computer_use',
-    'file_system', 'terminal', 'git', 'code_quality', 'code_review', 'skill', 'vision', 'memory', 'office', 'virtual_desktop', 'agent_workspace'
+    'file_system', 'terminal', 'git', 'code_quality', 'code_review', 'skill', 'vision', 'memory', 'office', 'virtual_desktop', 'agent_workspace', 'agent_system'
   ],
   coding: [
-    'code_quality', 'code_review', 'file_system', 'terminal', 'git', 'web_intelligence', 'skill', 'vision', 'memory', 'plan_spec'
+    'code_quality', 'code_review', 'file_system', 'terminal', 'git', 'web_intelligence', 'skill', 'vision', 'memory', 'plan_spec', 'agent_system'
   ],
   design: [
-    'ui_generate', 'design', 'file_system', 'code_review', 'web_intelligence', 'skill', 'vision', 'memory'
+    'ui_generate', 'design', 'file_system', 'code_review', 'web_intelligence', 'skill', 'vision', 'memory', 'agent_system'
   ]
 }
 
@@ -189,8 +195,8 @@ export const modeToolNames: Record<string, string[]> = {
     'wsl_desktop',
     // 视觉模型（Agent 的「眼睛」）
     'vision_analyze',
-    // 模式记忆 + 知识库
-    'memory_update', 'knowledge'
+    // 模式记忆 + 知识库 + 后台 Agent 系统直派
+    'memory_update', 'knowledge', 'background_agent'
   ],
   coding: [
     'code_lint', 'code_format', 'dependency_check', 'project_context', 'project_index', 'code_review',
@@ -198,7 +204,7 @@ export const modeToolNames: Record<string, string[]> = {
     'multi_edit', 'move_file', 'todo_write',
     'terminal_exec', 'git_operations',
     'web_search', 'web_fetch',
-    'agent_expert', 'create_tool',
+    'agent_expert', 'create_tool', 'background_agent',
     'vision_analyze',
     // 模式记忆 + 知识库
     'memory_update', 'knowledge',
@@ -212,7 +218,7 @@ export const modeToolNames: Record<string, string[]> = {
     'theme_design',
     'file_read', 'file_write', 'file_list', 'todo_write',
     'web_search', 'web_fetch',
-    'agent_expert', 'create_tool',
+    'agent_expert', 'create_tool', 'background_agent',
     'vision_analyze',
     // AI 代码审查
     'code_review',

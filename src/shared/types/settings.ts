@@ -1,6 +1,7 @@
 // ====== 应用设置类型 ======
 
 import type { ModelId, ReasoningEffort, FontSize, Mode, AutoModeLevel } from './core'
+import type { ComputerHistoryConfig } from './computer-history'
 
 /**
  * 自定义模型服务商配置（OpenAI 兼容协议）。
@@ -44,6 +45,8 @@ export interface AppSettings {
   theme: 'dark' | 'light'
   /** 活跃的自定义主题包 ID（undefined = 使用默认主题） */
   activeThemePackId?: string
+  /** 持续模式（Codex Persistent Mode）— 锁定高自治自主复核闭环 */
+  persistentMode?: boolean
   /** YOLO 模式：关闭所有操作确认 */
   yoloMode?: boolean
   /** 最近打开的项目路径列表（coding 模式） */
@@ -273,6 +276,43 @@ edgeTtsVoice?: string
   /** 开启后定期感知用户电脑中的工作内容，发现可分担的工作先弹窗征求同意，再派后台 Agent 执行。
    *  隐私敏感：默认关闭，须用户显式开启；感知数据（窗口标题 + 前台文本大纲）只在内存中流转，不落盘 */
   assistWatchEnabled?: boolean
+
+  // ---- 国产 IM 远程审批与通知桥接（飞书 / 钉钉 / 企业微信） ----
+  imBridge?: {
+    enabled: boolean
+    platform: 'feishu' | 'dingtalk' | 'wecom'
+    webhookUrl: string
+    secret?: string
+  }
+
+  // ---- 智能多模型成本/能力/容灾路由 ----
+  smartRouter?: {
+    enabled: boolean
+    /** 优先成本敏感路由（桌面/巡检自动走 V4.1-Flash，复杂规划升档 V4 Pro） */
+    preferFlashForRoutine?: boolean
+    /** 429 / 超时自动切备胎服务商 */
+    autoFailover?: boolean
+    /** 本地端侧模型（Ollama / LM Studio）隐私路由开关 */
+    localPrivacyProviderId?: string
+  }
+
+  // ---- 本地智能体记忆湖挂载目录（原始文件永不离机） ----
+  memoryLakeFolders?: string[]
+
+  // ---- 电脑历史记录（屏幕活动上下文与隐私权限） ----
+  computerHistory?: ComputerHistoryConfig
+
+  // ---- 电脑操控视觉反馈与自适应提速 ----
+  computerControl?: {
+    /** 操控电脑时显示全屏四边环境泛光 */
+    overlayEnabled?: boolean
+    /** 操控电脑时显示独立虚拟光标与点击波纹 */
+    virtualCursorEnabled?: boolean
+    /** 按任务难度自动调节思考强度与光标控制速度 */
+    adaptiveReasoning?: boolean
+    /** 光标移动速度档位：auto=随思考强度自动调节 */
+    cursorSpeed?: 'auto' | 'fast' | 'normal' | 'precise'
+  }
 }
 
 /** 鼠标跟随特效样式 */

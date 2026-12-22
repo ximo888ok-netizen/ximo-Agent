@@ -1,58 +1,156 @@
 @layer components {
-  /* ═══ Markdown 正文样式 ═══ */
+  /* ═══ Editorial Studio Markdown 正文样式 ═══ */
   .markdown-body {
-    @apply text-text-primary leading-relaxed;
-    font-size: var(--chat-font-size, 16px);
+    @apply text-text-primary;
+    font-size: var(--chat-font-size, 15.5px);
+    line-height: 1.72;
   }
   .chat-fs-sm { --chat-font-size: 14px; }
-  .chat-fs-md { --chat-font-size: 16px; }
-  .chat-fs-lg { --chat-font-size: 18px; }
+  .chat-fs-md { --chat-font-size: 15.5px; }
+  .chat-fs-lg { --chat-font-size: 17.5px; }
+
+  .markdown-body > :first-child {
+    margin-top: 0;
+  }
+  .markdown-body > :last-child {
+    margin-bottom: 0;
+  }
+
   .markdown-body p {
     @apply my-3;
   }
   .markdown-body h1 {
-    @apply text-2xl font-bold mt-6 mb-3;
-    letter-spacing: -0.02em;
+    @apply text-2xl font-semibold mt-6 mb-3 text-text-primary;
+    letter-spacing: -0.022em;
+    line-height: 1.3;
   }
   .markdown-body h2 {
-    @apply text-xl font-bold mt-5 mb-3;
+    @apply text-xl font-semibold mt-6 mb-3 pb-1.5 border-b border-border-subtle text-text-primary;
     letter-spacing: -0.018em;
+    line-height: 1.35;
   }
   .markdown-body h3 {
-    @apply text-lg font-semibold mt-4 mb-2;
-    letter-spacing: -0.014em;
+    @apply text-base font-semibold mt-5 mb-2 text-text-primary;
+    letter-spacing: -0.012em;
+    line-height: 1.4;
   }
+  .markdown-body h4 {
+    @apply text-sm font-semibold mt-4 mb-1.5 text-text-primary;
+  }
+  .markdown-body strong {
+    @apply font-semibold text-text-primary;
+  }
+
   .markdown-body ul {
-    @apply list-disc pl-6 my-3 space-y-1;
+    @apply list-disc pl-5 my-3 space-y-1.5;
   }
   .markdown-body ol {
-    @apply list-decimal pl-6 my-3 space-y-1;
+    @apply list-decimal pl-5 my-3 space-y-1.5;
   }
+  .markdown-body li::marker {
+    color: var(--text-muted);
+  }
+
+  /* 引用块 — 无圆角冲突的克制左侧细轨 */
   .markdown-body blockquote {
-    @apply border-l-4 pl-4 my-3 text-text-secondary italic rounded-r-lg py-1;
-    border-color: color-mix(in srgb, var(--theme-color) 40%, transparent);
-    background: color-mix(in srgb, var(--theme-color) 5%, transparent);
+    @apply pl-4 my-3.5 text-text-secondary py-1;
+    border-left: 2px solid color-mix(in srgb, var(--theme-color) 42%, var(--border-DEFAULT));
+    background: transparent;
   }
+  .markdown-body blockquote p {
+    @apply my-1.5;
+  }
+
   .markdown-body a {
-    @apply text-accent hover:text-accent-hover underline;
+    @apply text-accent hover:text-accent-hover underline decoration-accent/35 underline-offset-[3px] transition-colors;
   }
+  .markdown-body a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* 精致数据表格 — 细线分隔 + 柔和表头 + 斑马微底 */
   .markdown-body table {
-    @apply w-full my-4 border-collapse text-sm;
+    @apply w-full my-4 border-collapse text-sm overflow-hidden;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+  }
+  .markdown-body thead {
+    background: var(--bg-surface-soft);
   }
   .markdown-body th {
-    @apply bg-bg-elevated border border-border px-3 py-2 text-left font-semibold rounded-t-lg;
+    @apply border-b border-border px-3.5 py-2 text-left text-xs font-semibold text-text-secondary;
   }
   .markdown-body td {
-    @apply border border-border px-3 py-2;
+    @apply border-b border-border-subtle px-3.5 py-2 text-text-primary align-top;
   }
+  .markdown-body tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .markdown-body tbody tr:hover td {
+    background: var(--bg-hover-soft);
+  }
+
+  /* 行内代码 — Linear / GitHub 风格中性微框，不再刷成刺眼高饱和色 */
   .markdown-body code:not(pre code) {
-    @apply text-accent px-1.5 py-0.5 rounded-md text-[13px] font-mono;
-    background: color-mix(in srgb, var(--theme-color) 8%, transparent);
+    @apply px-1.5 py-[1px] rounded-control font-mono text-text-primary;
+    font-size: 0.86em;
+    background: var(--bg-surface-soft);
+    border: 1px solid var(--border-subtle);
   }
+
+  /* 代码块外框 — 始终保持深色编辑器统一顶栏与画布，平光无浮雕 */
+  .code-frame {
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-obsidian-code, #11151d);
+    overflow: hidden;
+  }
+  .code-frame__pre {
+    color: #e2e8f0;
+  }
+  .code-frame__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .code-frame__lang {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #94a3b8;
+    letter-spacing: 0.01em;
+  }
+  .code-frame__copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: var(--radius-control);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #94a3b8;
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  }
+  .code-frame__copy:hover {
+    color: #f1f5f9;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+  .code-frame__copy--copied {
+    color: var(--state-success);
+  }
+
   .markdown-body pre {
-    @apply my-3 rounded-xl overflow-hidden;
+    @apply my-3.5 overflow-hidden;
+    border-radius: var(--radius-panel);
   }
   .markdown-body hr {
-    @apply border-border my-4;
+    @apply border-border-subtle my-5;
   }
 }

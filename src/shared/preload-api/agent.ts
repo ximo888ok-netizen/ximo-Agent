@@ -5,7 +5,15 @@
 
 import { ipcRenderer } from 'electron'
 import type { AgentSchedule, ScheduleDraft } from '@shared/agent-schedule'
-import type { AgentDefinition, AgentInstance } from '@shared/agent-definition'
+import type {
+  AgentComputerUseMode,
+  AgentDefinition,
+  AgentExecutionTarget,
+  AgentInstance,
+  AgentMode,
+  AgentTeamRun,
+  PendingInstanceApproval,
+} from '@shared/agent-definition'
 
 export const agentApi = {
   // Agent 定时任务
@@ -35,15 +43,46 @@ export const agentApi = {
       ipcRenderer.invoke('agent-system:definitions:delete', id),
     listInstances: (): Promise<{ success: boolean; instances: AgentInstance[] }> =>
       ipcRenderer.invoke('agent-system:instances:list'),
-    startInstance: (draft: { agentId?: string; task: string }): Promise<{ success: boolean; instance?: AgentInstance; message?: string }> =>
+    startInstance: (draft: {
+      agentId?: string
+      task: string
+      mode?: AgentMode
+      workspacePath?: string
+      executionTarget?: AgentExecutionTarget
+      computerUseMode?: AgentComputerUseMode
+    }): Promise<{ success: boolean; instance?: AgentInstance; message?: string }> =>
       ipcRenderer.invoke('agent-system:instances:start', draft),
     stopInstance: (id: string): Promise<{ success: boolean }> =>
       ipcRenderer.invoke('agent-system:instances:stop', id),
+    approveInstance: (instanceId: string, reqId: string, allow: boolean): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('agent-system:instances:approve', instanceId, reqId, allow),
+    getWebhookInfo: (): Promise<{ url: string; token: string; running: boolean }> =>
+      ipcRenderer.invoke('agent-system:webhook:info'),
+    rotateWebhookToken: (): Promise<{ url: string; token: string }> =>
+      ipcRenderer.invoke('agent-system:webhook:rotate'),
+    startTeamRun: (draft: {
+      title: string
+      strategy: 'pipeline' | 'parallel'
+      steps: Array<{ agentId: string; task: string; outputKey?: string }>
+    }): Promise<{ success: boolean; run?: AgentTeamRun; message?: string }> =>
+      ipcRenderer.invoke('agent-system:team:start', draft),
+    listTeamRuns: (): Promise<{ success: boolean; runs: AgentTeamRun[] }> =>
+      ipcRenderer.invoke('agent-system:team:list'),
+    resolveWorktree: (instanceId: string, action: 'merge' | 'discard'): Promise<{ ok: boolean; message: string }> =>
+      ipcRenderer.invoke('agent-system:worktree:resolve', instanceId, action),
+    testImBridge: (cfg: { enabled: boolean; platform: 'feishu' | 'dingtalk' | 'wecom'; webhookUrl: string; secret?: string }): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('agent-system:im:test', cfg),
     /** 实例状态变更推送 */
     onInstancesUpdated: (callback: () => void): (() => void) => {
       const handler = (): void => callback()
       ipcRenderer.on('agent-instance:updated', handler)
       return () => ipcRenderer.removeListener('agent-instance:updated', handler)
+    },
+    /** 实例审批挂起推送 */
+    onInstanceApproval: (callback: (data: { instanceId: string; approval: PendingInstanceApproval | null }) => void): (() => void) => {
+      const handler = (_event: unknown, data: { instanceId: string; approval: PendingInstanceApproval | null }): void => callback(data)
+      ipcRenderer.on('agent-instance:approval', handler)
+      return () => ipcRenderer.removeListener('agent-instance:approval', handler)
     },
     /** 实例实时活动流推送 */
     onInstanceActivity: (callback: (data: { instanceId: string; activity: string }) => void): (() => void) => {

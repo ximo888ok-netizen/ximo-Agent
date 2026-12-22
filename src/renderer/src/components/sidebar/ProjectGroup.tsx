@@ -36,42 +36,53 @@ export const ProjectGroup = memo(function ProjectGroup({
   onContextMenu
 }: ProjectGroupProps): React.ReactElement {
   return (
-    <div className="mb-1">
-      {/* 项目头部 */}
-      <div className="group flex items-center gap-1 rounded-card px-2 py-1.5 hover:bg-bg-hover transition-colors">
+    <div className="mb-1.5">
+      {/* 项目头部 — 平时干净安静，悬停才浮现新建/移除图标 */}
+      <div className="rail-item group flex items-center gap-1.5 px-2.5 py-2">
         <button
+          type="button"
           onClick={() => onToggle(projectPath)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
-          {isCollapsed ? <ChevronRight size={13} className="text-text-muted shrink-0" /> : <ChevronDown size={13} className="text-text-muted shrink-0" />}
-          <Folder size={13} className="text-accent shrink-0" />
-          <span className="truncate text-xs font-medium text-text-primary">{folderName}</span>
-          <span className="shrink-0 text-caption text-text-muted">({conversations.length})</span>
+          {isCollapsed
+            ? <ChevronRight size={13} className="shrink-0 text-text-muted transition-transform" />
+            : <ChevronDown size={13} className="shrink-0 text-text-muted transition-transform" />}
+          <Folder size={14} strokeWidth={1.8} className="shrink-0 text-text-muted group-hover:text-accent transition-colors" />
+          <span className="truncate text-[13px] font-medium text-text-primary">{folderName}</span>
+          <span className="ml-auto shrink-0 rounded-full bg-bg-hover px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-text-muted group-hover:hidden">
+            {conversations.length}
+          </span>
         </button>
-        <button
-          onClick={(e) => {
-            e.stopPropagation()
-            onNewConversation()
-          }}
-          className="shrink-0 text-text-muted hover:text-accent rounded-control p-0.5 hover:bg-bg-hover transition-colors active:scale-[0.97]"
-          title="在此项目下新建会话"
-        >
-          <Plus size={13} />
-        </button>
-        <button
-          onClick={(e) => {
-            e.stopPropagation()
-            onRemove()
-          }}
-          className="shrink-0 text-text-muted hover:text-state-error rounded-control p-0.5 hover:bg-bg-hover transition-colors active:scale-[0.97]"
-          title="从列表中移除项目"
-        >
-          <X size={13} />
-        </button>
+        <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onNewConversation()
+            }}
+            className="rounded-control p-0.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary"
+            title="在此项目下新建会话"
+            aria-label="在此项目下新建会话"
+          >
+            <Plus size={12.5} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onRemove()
+            }}
+            className="rounded-control p-0.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-state-error"
+            title="从列表中移除项目"
+            aria-label="从列表中移除项目"
+          >
+            <X size={12.5} />
+          </button>
+        </div>
       </div>
-      {/* 会话列表 */}
+      {/* 会话列表 — 细线层级引导 */}
       {!isCollapsed && (
-        <div className="ml-[18px] border-l border-border-subtle">
+        <div className="ml-3.5 mt-0.5 space-y-0.5 border-l border-border-subtle pl-1.5">
           {conversations.map((conv) => (
             <ConversationItem
               key={conv.id}

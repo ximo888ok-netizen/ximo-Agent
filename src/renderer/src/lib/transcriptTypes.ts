@@ -61,6 +61,7 @@ export type TranscriptItem =
       error?: string
       durationMs?: number
       summary?: string
+      screenshot?: string
       isShell?: boolean
       argChars?: number
     }
@@ -108,9 +109,20 @@ export interface WarmLayerState {
 export type ToolGroupKind = 'explore' | 'modify' | 'delegate' | 'shell'
 
 const SHELL_TOOLS = new Set(['terminal_exec', 'bash', 'bash_output'])
-const EXPLORE_TOOLS = new Set(['file_read', 'file_list', 'file_search', 'web_fetch', 'web_search', 'web_research', 'project_context', 'code_index'])
-const MODIFY_TOOLS = new Set(['file_write', 'file_edit', 'multi_edit', 'move_file', 'file_delete'])
-const DELEGATE_TOOLS = new Set(['task', 'run_skill', 'explore', 'research', 'review'])
+const EXPLORE_TOOLS = new Set([
+  'file_read', 'file_list', 'file_search', 'web_fetch', 'web_search',
+  'web_research', 'web_cache', 'project_context', 'project_index', 'code_index',
+  'knowledge', 'mcp_discover', 'vision_analyze', 'code_lint', 'dependency_check',
+])
+const MODIFY_TOOLS = new Set([
+  'file_write', 'file_edit', 'multi_edit', 'move_file', 'file_delete',
+  'office_docs', 'memory_update', 'computer_use', 'wsl_desktop', 'desktop',
+  'virtual_desktop', 'create_tool', 'code_format',
+])
+const DELEGATE_TOOLS = new Set([
+  'task', 'run_skill', 'explore', 'research', 'review',
+  'agent_expert', 'skill_invoke', 'skill_record', 'background_agent', 'plan_spec',
+])
 
 export function toolGroupKind(item: ToolItem): ToolGroupKind | null {
   if (SHELL_TOOLS.has(item.name)) return 'shell'

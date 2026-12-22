@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import type React from 'react'
-import { Upload, FileText, Search, X, ArrowDownWideNarrow, CircleDot } from 'lucide-react'
+import { Upload, FileText, Search, X, ArrowDownWideNarrow } from 'lucide-react'
+import type { Skill } from '@shared/types'
 import { useSkillManager } from './useSkillManager'
 import { SkillCard } from './SkillCard'
 import { SkillImportDialog } from './SkillImportDialog'
+import { RecordedSkillsSection } from './RecordedSkillsSection'
 
 /** 技能来自两套存储：importedSkills=SKILL.md 导入；skills=浏览器录制生成 */
 type SortKey = 'recent' | 'name'
@@ -27,7 +29,7 @@ export function SkillListPanel(): React.ReactElement {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('recent')
-  const [recordedCount, setRecordedCount] = useState(0)
+  const [recordedSkills, setRecordedSkills] = useState<Skill[]>([])
 
   const {
     skills,
@@ -40,12 +42,12 @@ export function SkillListPanel(): React.ReactElement {
     handleDelete,
   } = useSkillManager()
 
-  // 录制技能来自另一套存储，这里只取数量做提示
+  // 加载浏览器录制技能，支持一键编译为混合自愈技能（API/DOM/视觉）
   useEffect(() => {
     void window.api.skills
       .load()
-      .then((list: unknown[]) => setRecordedCount(list.length))
-      .catch(() => setRecordedCount(0))
+      .then((list: Skill[]) => setRecordedSkills(list))
+      .catch(() => setRecordedSkills([]))
   }, [skills.length])
 
   const enabledCount = useMemo(() => skills.filter((s) => s.enabled).length, [skills])
@@ -68,9 +70,9 @@ export function SkillListPanel(): React.ReactElement {
   return (
     <div className="flex h-full flex-col">
       {/* 头部 */}
-      <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-3 py-2 shrink-0">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-6 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <FileText size={13} className="shrink-0 text-accent" />
+          <FileText size={13.5} className="shrink-0 text-accent" />
           <span className="shrink-0 text-xs font-semibold text-text-primary">导入技能</span>
           {skills.length > 0 && (
             <span
@@ -82,53 +84,52 @@ export function SkillListPanel(): React.ReactElement {
           )}
         </div>
         <button
+          type="button"
           onClick={() => setShowImport(true)}
-          className="flex shrink-0 items-center gap-1 rounded-card bg-accent/10 px-2 py-1 text-caption font-medium text-accent transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-accent/20 active:scale-[0.97]"
+          className="btn-liquid flex shrink-0 items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-semibold"
         >
-          <Upload size={11} />
+          <Upload size={12.5} />
           导入
         </button>
       </div>
 
-      {/* 录制技能提示 — 两套存储的分工说明，避免用户以为录制技能丢了 */}
-      {recordedCount > 0 && (
-        <div className="flex items-center gap-1.5 border-b border-border-subtle px-3 py-1.5 shrink-0">
-          <CircleDot size={11} className="shrink-0 text-text-muted" />
-          <span className="text-caption text-text-muted">
-            另有 {recordedCount} 个录制技能，在输入区的「技能」里调用
-          </span>
-        </div>
-      )}
+      {/* 录制技能与混合自愈编译器 */}
+      <RecordedSkillsSection
+        skills={recordedSkills}
+        onUpdated={(updated) => setRecordedSkills((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))}
+      />
 
       {/* 工具条 — 有内容时才出现，空态不占地方 */}
       {skills.length > 0 && (
-        <div className="flex items-center gap-2 px-3 py-2 shrink-0">
-          <div className="flex flex-1 items-center gap-1.5 rounded-card border border-border bg-bg-input px-2 py-1">
-            <Search size={11} className="shrink-0 text-text-muted" />
+        <div className="flex shrink-0 items-center gap-2.5 px-6 py-3">
+          <div className="flex h-9 flex-1 items-center gap-2 rounded-card border border-border bg-bg-input px-3">
+            <Search size={13} className="shrink-0 text-text-muted" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索名称、描述或触发词…"
-              className="min-w-0 flex-1 bg-transparent text-caption text-text-primary placeholder:text-text-muted focus-ring"
+              className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-muted focus-ring"
             />
             {query && (
-              <button onClick={() => setQuery('')} className="icon-btn rounded-control p-0.5" title="清空搜索">
-                <X size={11} />
+              <button type="button" onClick={() => setQuery('')} className="icon-btn rounded-control p-0.5" title="清空搜索">
+                <X size={12} />
               </button>
             )}
           </div>
           <button
+            type="button"
             onClick={() => setSortKey(sortKey === 'recent' ? 'name' : 'recent')}
-            className="icon-btn shrink-0 rounded-control p-1"
+            className="btn-ghost flex h-9 shrink-0 items-center gap-1.5 rounded-card px-3 text-xs font-medium"
             title={SORT_LABEL[sortKey]}
           >
             <ArrowDownWideNarrow size={13} />
+            <span>{sortKey === 'recent' ? '最新' : '名称'}</span>
           </button>
         </div>
       )}
 
       {/* 列表 */}
-      <div className="flex-1 overflow-y-auto px-2 pb-2">
+      <div className="flex-1 overflow-y-auto px-6 pb-4">
         {skills.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
             <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-panel bg-bg-elevated text-text-muted">

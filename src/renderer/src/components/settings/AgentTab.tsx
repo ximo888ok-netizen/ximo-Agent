@@ -85,9 +85,9 @@ export function AgentTab({
           onClick={() => update({ subAgentModel: DS_MODEL_FLASH })}
           icon={<Zap size={16} />}
           title="Flash"
-          subtitle="原生多模态"
-          specs={['原生多模态', '快速响应', '低成本']}
-          desc="子 Agent 回复更快更省，推荐默认选择"
+          subtitle="V4.1-1214 · 原生多模态"
+          specs={['并行工具', '长程操控', '低成本']}
+          desc="支持原生并行工具调用与长程 Computer Use，更快更省，推荐默认选择"
         />
       </div>
 

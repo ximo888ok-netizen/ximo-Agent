@@ -1,93 +1,211 @@
 @layer components {
-  /* ═══ 材质系统（海拔制）═══
-     玻璃是海拔，不是滤镜：三层材质对应三个海拔档位，
-     海拔越高 = 离背景越远 = blur 越大 + 底色越实 + 阴影越近越聚。
-     底色全部 color-mix 混入主题色 —— 换主题/壁纸时玻璃"呼吸"跟随。
-     主题包覆写 --glass-bg / --glass-bg-strong 时 .glass / .glass-strong 跟随，
-     三档专属令牌（--glass-{wash,card,bar}-*）独立成体系、可单独覆写。 */
+  /* ═══ Arc / Linear 悬浮画布材质体系 ═══ */
 
-  /* z1 · wash — 最低海拔，最透：输入框、芯片、chip、低密度悬浮条 */
+  /* 沉底托盘壳层（标题栏 / 侧栏）— 融入窗口外框，不画硬边框切割 */
+  .app-chassis {
+    background: var(--bg-chassis);
+  }
+  .has-wallpaper .app-chassis {
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
+    backdrop-filter: blur(18px) saturate(135%);
+  }
+
+  .rail-surface {
+    background: transparent;
+  }
+
+  /* 顶栏分段切换槽 — 与底部输入栏 .composer-tray 完全同源的静谧浅槽 */
+  .rail-tray {
+    background: var(--rail-tray-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+  }
+
+  /* 顶栏激活项 — 干净平光白瓷选中态，无浮雕高光 */
+  .rail-active {
+    background: var(--rail-active-bg);
+    box-shadow: var(--elev-1-shadow);
+  }
+  .dark .rail-active {
+    box-shadow: var(--elev-1-shadow);
+  }
+
+  /* 侧栏能力微卡 — 干净柔和浅槽，去 3D 浮雕与重影 */
+  .rail-card {
+    background: var(--rail-card-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      border-color var(--dur-fast) var(--ease-out-quart);
+  }
+  .rail-card:hover {
+    background: var(--rail-card-hover);
+    border-color: var(--border-DEFAULT);
+  }
+  .dark .rail-card {
+    border-color: var(--border-subtle);
+  }
+  .dark .rail-card:hover {
+    border-color: var(--border-DEFAULT);
+  }
+
+  /* 侧边栏列表项 — 与主对话框「自动审批」同源的柔和强调高亮，干净统一不割裂 */
+  .rail-item {
+    border: 1px solid transparent;
+    border-radius: var(--radius-card);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      border-color var(--dur-fast) var(--ease-out-quart),
+      color var(--dur-fast) var(--ease-out-quart);
+  }
+  .rail-item:hover {
+    background: var(--rail-item-hover);
+  }
+  .rail-item--active {
+    background: var(--rail-item-active);
+    border-color: color-mix(in srgb, var(--theme-color) 18%, var(--border-subtle));
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .rail-item--active:hover {
+    background: var(--rail-item-active);
+    border-color: color-mix(in srgb, var(--theme-color) 26%, var(--border-subtle));
+  }
+  .dark .rail-item--active {
+    border-color: color-mix(in srgb, var(--theme-color) 28%, var(--border-subtle));
+  }
+  .dark .rail-item--active:hover {
+    border-color: color-mix(in srgb, var(--theme-color) 38%, var(--border-subtle));
+  }
+
+  /* 悬浮主工作画布（Workstage Sheet）— 整个应用最核心的精工质感来源 */
+  .workstage-sheet {
+    background: var(--sheet-bg);
+    border-radius: 14px;
+    box-shadow: var(--sheet-shadow);
+    overflow: hidden;
+  }
+  .has-wallpaper .workstage-sheet {
+    -webkit-backdrop-filter: blur(26px) saturate(145%);
+    backdrop-filter: blur(26px) saturate(145%);
+  }
+
+  /* 底部旗舰输入舱 — 干净纯面 + 柔和环境投影，无 3D 浮雕渐变 */
+  .composer-dock {
+    background: var(--glass-card-bg);
+    border: 1px solid var(--border-DEFAULT);
+    border-radius: 16px;
+    box-shadow: var(--elev-2-shadow);
+    transition: border-color var(--dur-fast) var(--ease-out-quart),
+      box-shadow var(--dur-fast) var(--ease-out-quart);
+  }
+  .dark .composer-dock {
+    background: var(--glass-card-bg);
+    border-color: var(--border-DEFAULT);
+    box-shadow: var(--elev-2-shadow);
+  }
+  .composer-dock:hover {
+    border-color: var(--border-hover);
+  }
+  .dark .composer-dock:hover {
+    border-color: var(--border-hover);
+  }
+  .composer-dock:focus-within {
+    border-color: color-mix(in srgb, var(--theme-color) 48%, var(--border-DEFAULT));
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--theme-color) 10%, transparent),
+      var(--elev-2-shadow);
+  }
+  .dark .composer-dock:focus-within {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--theme-color) 16%, transparent),
+      var(--elev-2-shadow);
+  }
+
+  /* 悬浮持续状态胶囊 — 纯净白瓷底 + 轻柔边框，无 3D 浮雕 */
+  .status-capsule {
+    background: var(--bg-surface);
+    border: 1px solid color-mix(in srgb, var(--theme-color) 22%, var(--border-subtle));
+    box-shadow: var(--elev-2-shadow);
+  }
+  .dark .status-capsule {
+    background: var(--bg-elevated);
+    border-color: color-mix(in srgb, var(--theme-color) 30%, var(--border-subtle));
+    box-shadow: var(--elev-2-shadow);
+  }
+
+  /* 底部输入栏微托盘（模型 + 推理分段槽 — 纯净平光浅底） */
+  .composer-tray {
+    background: var(--bg-surface-soft);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+  }
+
+  /* 统一弹出菜单面 */
+  .popover-menu {
+    background: var(--glass-overlay-bg);
+    border: 1px solid var(--glass-overlay-border);
+    border-radius: 12px;
+    box-shadow: var(--elev-4-shadow);
+  }
+  .has-wallpaper .popover-menu {
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    backdrop-filter: blur(24px) saturate(140%);
+  }
+
+  /* 兼容层类 */
   .glass-wash {
     background: var(--glass-wash-bg);
     border-color: var(--glass-wash-border);
-    -webkit-backdrop-filter: blur(24px) saturate(140%);
-    backdrop-filter: blur(24px) saturate(140%);
-    box-shadow: var(--elev-1-shadow), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--edge-shade);
+    box-shadow: var(--elev-1-shadow);
   }
-
-  /* z2 · card — 中海拔：卡片、面板、工作卡、浮出内容 */
   .glass-card {
     background: var(--glass-card-bg);
     border-color: var(--glass-card-border);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
-    backdrop-filter: blur(16px) saturate(135%);
-    box-shadow: var(--elev-2-shadow), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--edge-shade);
+    box-shadow: var(--elev-2-shadow);
   }
-
-  /* z3 · bar — 最高海拔，最实：头栏、侧栏、标题栏、置顶导航 */
   .glass-bar {
     background: var(--glass-bar-bg);
     border-color: var(--glass-bar-border);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
-    backdrop-filter: blur(20px) saturate(140%);
-    box-shadow: var(--elev-3-shadow), 0 8px 16px -8px rgba(31, 45, 74, 0.12), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--edge-shade);
   }
-
-  /* .glass — 历史通用玻璃，语义升级为 card 档（全站现有用法自动获得新材质） */
   .glass {
     background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
-    backdrop-filter: blur(16px) saturate(135%);
   }
-
-  /* .glass-strong — 历史增强玻璃，语义升级为 bar 档 */
   .glass-strong {
-    background: var(--glass-bg-strong);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
-    backdrop-filter: blur(20px) saturate(140%);
-  }
-
-  /* z4 · overlay — 浮层档：模态弹窗、对话框。海拔最高、最实——
-     浮在 bg-black/50 暗遮罩上必须自持对比度，绝不能把遮罩的暗透进面板。 */
-  .glass-overlay {
     background: var(--glass-overlay-bg);
-    border-color: var(--glass-overlay-border);
-    -webkit-backdrop-filter: blur(28px) saturate(140%);
-    backdrop-filter: blur(28px) saturate(140%);
-    box-shadow: var(--elev-3-shadow), 0 8px 16px -8px rgba(31, 45, 74, 0.12), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--edge-shade);
+    box-shadow: var(--elev-3-shadow);
   }
-
-  /* 玻璃面板 — 语义即"浮层容器"（模态/对话框专用），指向 overlay 档。
-     全部 10 个模态（Settings/Confirm/PlanSpec/各 Panel/截图预览）走此类。
-     阴影用最深的 z4 —— 浮层离桌面最远，影子最长最深。 */
+  .glass-overlay,
   .glass-panel {
     position: relative;
     background: var(--glass-overlay-bg);
-    -webkit-backdrop-filter: blur(28px) saturate(140%);
-    backdrop-filter: blur(28px) saturate(140%);
     border: 1px solid var(--glass-overlay-border);
-    box-shadow: var(--elev-4-shadow), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--edge-shade);
-    border-radius: 12px;
+    box-shadow: var(--elev-4-shadow);
+    border-radius: 14px;
+  }
+  .has-wallpaper .glass-overlay,
+  .has-wallpaper .glass-panel,
+  .has-wallpaper .glass-strong {
+    -webkit-backdrop-filter: blur(26px) saturate(140%);
+    backdrop-filter: blur(26px) saturate(140%);
   }
 
-  /* 卡片 — 悬浮玻璃卡（实底 --bg-elevated，属于 z0 内容层，只借玻璃的边缘语言） */
+  /* 克制内容卡 */
   .ios-card {
-    background: var(--bg-elevated);
-    border: 1px solid var(--glass-card-border);
-    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--elev-1-shadow);
-    border-radius: 12px;
-    transition: transform 0.3s var(--ease-out-quart), box-shadow 0.3s var(--ease-out-quart),
-      border-color 0.25s ease;
+    background: var(--bg-surface-soft);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    transition: background-color var(--dur-fast) var(--ease-out-quart),
+      border-color var(--dur-fast) var(--ease-out-quart);
   }
   .ios-card:hover {
-    transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--theme-color) 35%, var(--glass-card-border));
-    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--elev-2-shadow), 0 10px 30px -6px var(--glow-color);
+    border-color: var(--border-DEFAULT);
+    background: var(--bg-surface);
   }
 
-  /* 渐变描边 — 已退役（去 AI 味：装饰性光谱边下线）。
-     消费方（3 个组件）零感知：容器自身边框照常渲染，仅装饰层不绘制。
-     回滚时恢复 ::before 内容即可。 */
+  .wallpaper-scrim {
+    transition: background-color var(--dur-fast) ease;
+  }
+
   .edge-light {
     position: relative;
   }

@@ -1,7 +1,8 @@
-import { Paperclip, AtSign, Globe, ArrowUp, Square, Sparkles, Loader2, Undo2 } from 'lucide-react'
+import { Paperclip, AtSign, Globe, Infinity as InfinityIcon, ArrowUp, Square, Sparkles, Loader2, Undo2 } from 'lucide-react'
+import { useStore } from '@renderer/store/useStore'
 import { ModelSelector } from './ModelSelector'
 import { ReasoningSlider } from './ReasoningSlider'
-import { LongTaskPicker } from './LongTaskPicker'
+import { ComposerOptionsPopover } from './ComposerOptionsPopover'
 import { AutoModeSelect } from './AutoModeSelect'
 import type { AutoModeLevel } from '@shared/types'
 
@@ -32,82 +33,140 @@ export function ChatInputActions({
   isStreaming, streamingTokens,
   text, onSend, onCancel,
   currentMode, onEnhancePrompt, isEnhancing, onUndoEnhance, canUndo,
-  children
+  children,
 }: ChatInputActionsProps): React.ReactElement {
+  const longTask = useStore((s) => s.conversations.find((c) => c.id === s.currentConversationId)?.longTask ?? false)
+  const setLongTask = useStore((s) => s.setLongTask)
+
   return (
-    <div className="flex items-center justify-between px-3 pb-2">
-      <div className="flex items-center gap-1">
-        <button onClick={() => void onAttachFile()} className="icon-btn p-1.5" title="附加文件"><Paperclip size={13} /></button>
-        <button aria-label="@引用文件" onClick={onAtSign} className="icon-btn p-1.5" title="@引用文件"><AtSign size={13} /></button>
+    <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1.5">
+      {/* 左侧：精简动作组 + 统一选项入口 + 审批与模式控件（单行基线对齐） */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        <button
+          type="button"
+          onClick={() => void onAttachFile()}
+          className="icon-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-control"
+          title="附加文件"
+          aria-label="附加文件"
+        >
+          <Paperclip size={15} />
+        </button>
+        <button
+          type="button"
+          aria-label="@引用文件"
+          onClick={onAtSign}
+          className="icon-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-control"
+          title="@引用文件或桌面"
+        >
+          <AtSign size={15} />
+        </button>
         {isEnhancing ? (
-          <button aria-label="正在增强..."
+          <button
+            type="button"
+            aria-label="正在增强..."
             disabled
-            className="icon-btn p-1.5 text-accent"
+            className="icon-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-control text-accent"
             title="正在增强..."
           >
-            <Loader2 size={13} className="animate-spin" />
+            <Loader2 size={15} className="animate-spin" />
           </button>
         ) : canUndo ? (
-          <button aria-label="撤销增强 — 恢复原始输入"
+          <button
+            type="button"
+            aria-label="撤销增强 — 恢复原始输入"
             onClick={onUndoEnhance}
-            className="icon-btn p-1.5 text-accent hover:text-accent transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-90"
+            className="icon-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-control text-accent"
             title="撤销增强 — 恢复原始输入"
           >
-            <Undo2 size={13} />
+            <Undo2 size={15} />
           </button>
         ) : (
-          <button aria-label="增强提示词 — AI 根据当前会话和模式优化你的输入"
+          <button
+            type="button"
+            aria-label="增强提示词 — AI 根据当前会话和模式优化你的输入"
             onClick={onEnhancePrompt}
             disabled={!text.trim()}
-            className={`icon-btn p-1.5 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast ${
-              text.trim() ? 'hover:text-accent' : 'opacity-40'
+            className={`icon-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-control ${
+              text.trim() ? 'hover:text-accent' : 'opacity-35'
             }`}
-            title="增强提示词 — AI 根据当前会话和模式优化你的输入"
+            title="增强提示词 — AI 优化你的输入"
           >
-            <Sparkles size={13} />
+            <Sparkles size={15} />
           </button>
         )}
+
+        <span className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
+
+        <ComposerOptionsPopover
+          currentMode={currentMode}
+          networkSearchOn={networkSearchOn}
+          onToggleNetwork={onToggleNetwork}
+        />
+
+        {/* 常驻固定：操作审批上展选择器 */}
+        <AutoModeSelect level={autoModeLevel} onChange={onAutoModeChange} />
+
         {children}
 
-        <LongTaskPicker />
-
-        <button aria-label="联网搜索"
-          onClick={onToggleNetwork}
-          className={`chip flex items-center gap-1 px-2 py-0.5 text-caption transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95 ${
-            networkSearchOn ? 'border-accent/30 text-accent bg-accent/10' : 'text-text-muted hover:text-text-secondary'
-          }`}
-          title="联网搜索"
-        >
-          <Globe size={13} />联网
-        </button>
-
-        <AutoModeSelect level={autoModeLevel} onChange={onAutoModeChange} />
+        {/* 激活态轻提示胶囊：默认关闭时不占位，保持底栏极致通透 */}
+        {networkSearchOn && (
+          <button
+            type="button"
+            onClick={onToggleNetwork}
+            className="flex h-6 items-center gap-1 rounded-control bg-accent/10 px-2 text-[11px] font-medium text-accent transition-colors hover:bg-accent/15"
+            title="联网搜索已开启 — 点击关闭"
+          >
+            <Globe size={11} />
+            <span>联网</span>
+          </button>
+        )}
+        {longTask && (
+          <button
+            type="button"
+            onClick={() => setLongTask(false)}
+            className="flex h-6 items-center gap-1 rounded-control bg-accent/10 px-2 text-[11px] font-medium text-accent transition-colors hover:bg-accent/15"
+            title="长任务模式已开启 — 点击恢复标准"
+          >
+            <InfinityIcon size={11} />
+            <span>长任务</span>
+          </button>
+        )}
       </div>
 
-      <div className="flex items-center gap-2">
+      {/* 右侧：平雅微托盘（模型 + 推理档位）+ 主发送键 */}
+      <div className="flex shrink-0 items-center gap-2">
         {streamingTokens !== null && isStreaming && (
-          <span className="text-caption text-text-muted">{streamingTokens.toLocaleString()} tokens</span>
+          <span className="font-mono text-xs tabular-nums text-text-muted">
+            {streamingTokens.toLocaleString()} tok
+          </span>
         )}
-        <ModelSelector />
-        <ReasoningSlider />
+
+        <div className="composer-tray flex items-center gap-0.5 p-0.5">
+          <ModelSelector compact />
+          <span className="mx-0.5 h-3.5 w-px bg-border-subtle" aria-hidden="true" />
+          <ReasoningSlider compact />
+        </div>
+
         {isStreaming ? (
-          <button aria-label="取消"
+          <button
+            type="button"
+            aria-label="取消"
             onClick={onCancel}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-state-error text-white shadow-[0_0_14px_rgba(239,68,68,0.45)] transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast hover:bg-state-error hover:scale-105 active:scale-90 halo-pulse"
-            title="取消"
+            className="btn-danger-solid flex h-9 w-9 shrink-0 items-center justify-center rounded-card"
+            title="停止生成"
           >
-            <Square size={13} />
+            <Square size={12.5} fill="currentColor" />
           </button>
         ) : (
-          <button aria-label="发送"
+          <button
+            type="button"
+            aria-label="发送"
             onClick={onSend}
             disabled={!text.trim()}
-            className={`btn-liquid flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none ${
-              text.trim() ? 'halo-pulse hover:scale-105 active:scale-90' : ''
-            }`}
-            title="发送"
+            className="btn-liquid flex h-9 w-9 shrink-0 items-center justify-center rounded-card disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none"
+            title="发送 (Enter)"
           >
-            <ArrowUp size={16} />
+            <ArrowUp size={16} strokeWidth={2.3} />
           </button>
         )}
       </div>

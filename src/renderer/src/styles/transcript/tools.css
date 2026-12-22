@@ -89,8 +89,8 @@
   padding: 12px;
 }
 .intent-chain__goal {
-  border-left: 3px solid color-mix(in srgb, var(--theme-color) 45%, transparent);
-  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--theme-color) 28%, var(--border-subtle));
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--theme-color) 6%, var(--bg-elevated));
   padding: 8px 10px;
 }
@@ -148,7 +148,7 @@
   padding: 0 5px;
   margin-top: 1px;
   border: 1px solid var(--border-DEFAULT);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--bg-elevated);
   color: var(--text-muted);
   font-family: var(--font-mono, 'Menlo', 'Monaco', monospace);
@@ -173,10 +173,10 @@
   border-radius: 999px;
   flex-shrink: 0;
 }
-.intent-chain__phase-dot--pending { background: #d4d4d8; }
+.intent-chain__phase-dot--pending { background: var(--border-hover); }
 .intent-chain__phase-dot--running {
   background: var(--state-info);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-info) 18%, transparent);
 }
 .intent-chain__phase-dot--done { background: var(--state-success); }
 .intent-chain__phase-state {
@@ -205,113 +205,112 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── ToolCard ── */
+/* ── ToolCard — 干净平光精密工具行（无 3D 浮雕描边与重影） ── */
 .turn-tool {
   position: relative;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--bg-surface);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface-soft);
   overflow: hidden;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 .turn-tool:hover {
   border-color: var(--border-DEFAULT);
+  background: var(--bg-surface);
 }
 .turn-tool--expanded {
   border-color: var(--border-DEFAULT);
+  background: var(--bg-surface);
 }
 
-/* 状态只做两件事：运行中给强调色、失败给红色。完成态保持中性 —— 
-   「完成」是默认结果，不该占用高饱和色。 */
+/* 状态只做两件事：运行中给强调色全边框微染、失败给语义红全边框微染；完成态保持冷静中性 */
 .turn-tool[data-status="running"] {
-  border-color: color-mix(in srgb, var(--theme-color) 26%, var(--border-subtle));
-  background: color-mix(in srgb, var(--theme-color) 4%, var(--bg-surface));
-}
-.turn-tool[data-status="running"]::before,
-.turn-tool[data-status="error"]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-}
-.turn-tool[data-status="running"]::before {
-  background: var(--accent-fill, var(--theme-color));
+  border-color: color-mix(in srgb, var(--theme-color) 36%, var(--border-subtle));
+  background: color-mix(in srgb, var(--theme-color) 4.5%, var(--bg-surface));
 }
 .turn-tool[data-status="error"] {
-  border-color: color-mix(in srgb, var(--state-error) 30%, var(--border-subtle));
-  background: color-mix(in srgb, var(--state-error) 4%, var(--bg-surface));
-}
-.turn-tool[data-status="error"]::before {
-  background: var(--state-error);
+  border-color: color-mix(in srgb, var(--state-error) 38%, var(--border-subtle));
+  background: color-mix(in srgb, var(--state-error) 4.5%, var(--bg-surface));
 }
 
 .turn-tool__head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8.5px;
   width: 100%;
-  padding: 5px 12px;
+  padding: 8px 13px;
   border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
+  line-height: 1.4;
   cursor: pointer;
   text-align: left;
-  transition: background 0.2s ease;
+  transition: background-color 0.16s ease;
 }
 .turn-tool__head:hover {
-  background: var(--bg-hover);
+  background: var(--bg-hover-soft);
+}
+.turn-tool__head:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--theme-color) 45%, transparent);
+  outline-offset: -2px;
 }
 
-/* 图标容器 —— 档案条化：去彩色方块底（视觉噪音），保留状态着色的裸图标。
-   工具名改用等宽字承担"这是什么"的可辨识度。 */
 .turn-tool__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   flex-shrink: 0;
   background: transparent;
   color: var(--text-muted);
-  transition: background-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
+  transition: color var(--dur-fast) var(--ease-out-quart);
 }
 .turn-tool__icon--running {
-  background: transparent;
   color: var(--accent-fill, var(--theme-color));
 }
 .turn-tool__icon--error {
-  background: transparent;
   color: var(--state-error);
 }
 
+/* 中文工具名走清晰正文无衬线；路径/命令/耗时/代码才用等宽字 */
 .turn-tool__label {
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-family: inherit;
+  font-size: 12.5px;
   font-weight: 500;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
   white-space: nowrap;
   flex-shrink: 0;
 }
 .turn-tool__query {
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-muted);
+  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+  min-width: 0;
   font-family: var(--font-mono, monospace);
 }
 .turn-tool__status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   color: var(--text-muted);
   font-size: 11px;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+}
+.turn-tool__shot-badge {
+  color: var(--theme-color);
+  opacity: 0.78;
+}
+.turn-tool__dur {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
 }
 .turn-tool__status--running {
   color: var(--accent-fill, var(--theme-color));
@@ -320,82 +319,142 @@
   color: var(--state-error);
 }
 .turn-tool__chevron {
-  transition: transform 0.25s var(--ease-out-quart);
+  transition: transform 0.22s var(--ease-out-quart);
 }
 .turn-tool__chevron--open {
   transform: rotate(90deg);
 }
 .turn-tool__body {
   border-top: 1px solid var(--border-subtle);
-  padding: 8px 12px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg-base) 32%, var(--bg-surface));
 }
 .turn-tool__section {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
+.turn-tool__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .turn-tool__section-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.turn-tool__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.turn-tool__copy:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+.turn-tool__shot-wrap {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  max-height: 210px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+.turn-tool__shot-wrap--zoom {
+  max-height: 520px;
+}
+.turn-tool__shot {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+  cursor: zoom-in;
+}
+.turn-tool__shot-wrap--zoom .turn-tool__shot {
+  cursor: zoom-out;
 }
 .turn-tool__code,
 .turn-tool__output,
 .turn-tool__error {
   font-family: var(--font-mono, 'Menlo', 'Monaco', monospace);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  line-height: 1.55;
   padding: 8px 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-base) 60%, var(--bg-surface));
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 240px;
+  max-height: 220px;
   overflow-y: auto;
   margin: 0;
 }
 .turn-tool__error {
   color: var(--state-error);
-  background: color-mix(in srgb, var(--state-error) 6%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--state-error) 24%, var(--border-subtle));
+  background: color-mix(in srgb, var(--state-error) 5%, var(--bg-surface));
 }
 
-/* ── ToolGroup ── */
+/* ── ToolGroup（≥2 项同类工具聚合） ── */
 .tool-group {
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--bg-surface);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface-soft);
   overflow: hidden;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.tool-group:hover,
+.tool-group--open {
+  border-color: var(--border-DEFAULT);
+  background: var(--bg-surface);
+}
+.tool-group[data-has-error] {
+  border-color: color-mix(in srgb, var(--state-error) 36%, var(--border-subtle));
 }
 .tool-group__head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8.5px;
   width: 100%;
-  padding: 5px 12px;
+  padding: 8px 13px;
   border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
+  line-height: 1.4;
   cursor: pointer;
   text-align: left;
-  transition: background 0.2s ease;
+  transition: background-color 0.16s ease;
 }
 .tool-group__head:hover {
-  background: var(--bg-hover);
+  background: var(--bg-hover-soft);
 }
 .tool-group__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-control);
   flex-shrink: 0;
   background: color-mix(in srgb, var(--text-muted) 10%, transparent);
   color: var(--text-muted);
@@ -405,25 +464,31 @@
   background: color-mix(in srgb, var(--theme-color) 14%, transparent);
   color: var(--accent-fill, var(--theme-color));
 }
+.tool-group__icon--error {
+  background: color-mix(in srgb, var(--state-error) 12%, transparent);
+  color: var(--state-error);
+}
 .tool-group__label {
   font-weight: 500;
+  color: var(--text-primary);
   white-space: nowrap;
 }
 .tool-group__count {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 11%, transparent);
   font-variant-numeric: tabular-nums;
 }
 .tool-group__summary {
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-muted);
+  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+  min-width: 0;
   font-family: var(--font-mono, monospace);
 }
 .tool-group__status {
@@ -435,61 +500,72 @@
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
+.tool-group__status--error {
+  color: var(--state-error);
+}
 .tool-group__chevron {
-  transition: transform 0.25s var(--ease-out-quart);
+  transition: transform 0.22s var(--ease-out-quart);
 }
 .tool-group__chevron--open {
   transform: rotate(90deg);
 }
 .tool-group__body {
   border-top: 1px solid var(--border-subtle);
-  padding: 6px 8px;
+  padding: 5px 6px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  background: color-mix(in srgb, var(--bg-base) 26%, var(--bg-surface));
 }
 .tool-group__body .turn-tool {
-  border: none;
+  border-color: transparent;
   background: transparent;
+  box-shadow: none;
+  border-radius: var(--radius-control);
 }
 .tool-group__body .turn-tool:hover {
-  background: var(--bg-hover);
+  background: var(--bg-hover-soft);
+  box-shadow: none;
 }
 .tool-group__body .turn-tool--expanded {
   background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border-color: var(--border-subtle);
 }
 
 /* ── ReadOnlyBatch ── */
 .readonly-batch {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
 }
 .readonly-batch__head {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
-  border: none;
+  padding: 4px 9px;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-size: 12px;
   cursor: pointer;
-  border-radius: 8px;
-  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart), box-shadow var(--dur-fast) var(--ease-out-quart), opacity var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
+  border-radius: 999px;
+  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
 }
 .readonly-batch__head:hover {
-  background: var(--bg-hover);
+  background: var(--bg-surface-soft);
+  border-color: var(--border-subtle);
   color: var(--text-secondary);
 }
 .readonly-batch__chevron {
-  transition: transform 0.25s var(--ease-out-quart);
+  transition: transform 0.22s var(--ease-out-quart);
 }
 .readonly-batch__chevron--open {
   transform: rotate(90deg);
 }
 .readonly-batch__body {
-  margin-top: 4px;
+  width: 100%;
+  margin-top: 5px;
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -84,7 +84,7 @@ export function FreeCanvas(): React.ReactElement {
         }`}
         style={{
           backgroundImage: `
-            radial-gradient(circle, ${dragOver ? 'rgba(99,102,241,0.15)' : 'rgba(120,120,140,0.08)'} 1px, transparent 1px)
+            radial-gradient(circle, ${dragOver ? 'color-mix(in srgb, var(--theme-color) 22%, transparent)' : 'var(--border-subtle)'} 1px, transparent 1px)
           `,
           backgroundSize: '20px 20px',
         }}
@@ -92,8 +92,8 @@ export function FreeCanvas(): React.ReactElement {
         {/* 空状态 */}
         {canvasItems.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center py-8 text-center">
-            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-panel bg-gradient-to-br from-accent/15 to-purple-500/15">
-              <Box size={20} className="text-accent/60" />
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-panel border border-border-subtle bg-bg-surface text-accent">
+              <Box size={20} />
             </div>
             <p className="text-xs font-medium text-text-secondary">自由画布</p>
             <p className="mt-1 text-caption text-text-muted leading-relaxed">

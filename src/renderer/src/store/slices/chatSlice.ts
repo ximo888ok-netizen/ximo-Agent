@@ -21,6 +21,15 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
     if (state.isStreaming) return
     if (!text.trim()) return
 
+    // /persistent — 一键切换 Codex 风格持续模式（Persistent Mode）
+    if (options?.slashCommand?.cmd === '/persistent' || text.trim() === '/persistent') {
+      const cur = state.settings?.persistentMode ?? false
+      await get().updateSettings(
+        !cur ? { persistentMode: true, thinkingMode: true } : { persistentMode: false }
+      )
+      return
+    }
+
     // /handoff — 工作交接：当前对话打包为后台实例任务，AI 同事接手（不走聊天管线）
     if (options?.slashCommand?.cmd === '/handoff') {
       const conv = state.getCurrentConversation()

@@ -1,6 +1,8 @@
 import type { Tool } from '@main/tools/Tool'
-import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
+import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
+import { isNativeMultimodalModel } from '@shared/models'
 import { agentWorkspaceManager } from './AgentWorkspaceManager'
+import { handleWslBatchAction } from './wsl-batch-action'
 
 /**
  * WslDesktopTool — Agent 操作 WSL 隔离桌面的工具
@@ -18,7 +20,7 @@ import { agentWorkspaceManager } from './AgentWorkspaceManager'
 /** 需要 X 会话存活的操作 — 执行前经 ensureAlive 探测/自愈（exec 不依赖 X；set_resolution 自带重启） */
 const NEEDS_X_ACTIONS = new Set([
   'screenshot', 'click', 'double_click', 'mouse_move', 'scroll', 'drag',
-  'key_press', 'key_down', 'key_up', 'type', 'paste',
+  'key_press', 'key_down', 'key_up', 'type', 'paste', 'batch',
   'clipboard_read', 'window_list', 'window_op', 'launch'
 ])
 
@@ -35,6 +37,7 @@ export class WslDesktopTool implements Tool {
       '感知: screenshot 截屏（返回 base64 图片并留存文件路径；用 vision_analyze(file_path="返回的路径") 可让视觉模型分析画面）| window_list 列出窗口（id+标题）| clipboard_read 读剪贴板\n' +
       '鼠标: click 点击（x,y，可选 button）| double_click 双击 | drag 拖拽（x,y 起点 → x2,y2 终点）| mouse_move 移动 | scroll 滚动（direction: up/down/left/right，amount 格数）\n' +
       '键盘: key_press 按键（如 "ctrl+c"、"Return"）| key_down 按住 | key_up 松开（组合可实现按住 Shift 再点击）| type 输入文本 | paste 经剪贴板粘贴（CJK 直输受限的应用用这个）\n' +
+      '批量连招: batch 一次顺序执行最多 10 步 UI 动作（steps 数组，支持 click/double_click/type/paste/key_press/scroll/window_op/wait），遇错即停并仅截一次终态图，推荐连续交互时优先使用\n' +
       '窗口: window_op（op: activate/close/move/resize/minimize/maximize/restore；用 window_id 或 title 子串定位；move/resize 传 x,y,w,h，-1/缺省为保持不变）\n' +
       '系统: exec 在 WSL 内执行 shell 命令（command 必填；timeout 秒数默认 30 上限 600；stdin 可选单向喂入）| launch 启动应用（app，如 "firefox-esr"；args 可带 URL/路径参数）| set_resolution 调整桌面分辨率（resolution 如 "1920x1080"，桌面会重启，窗口全关）\n' +
       '默认分辨率 1280x800，所有操作在隔离的 Xvfb 虚拟显示上执行；桌面假死会自动重启后重试。',
@@ -44,7 +47,12 @@ export class WslDesktopTool implements Tool {
         action: {
           type: 'string',
           description: '操作类型',
-          enum: ['screenshot', 'click', 'double_click', 'mouse_move', 'scroll', 'drag', 'key_press', 'key_down', 'key_up', 'type', 'paste', 'clipboard_read', 'window_list', 'window_op', 'exec', 'launch', 'set_resolution']
+          enum: ['screenshot', 'click', 'double_click', 'mouse_move', 'scroll', 'drag', 'key_press', 'key_down', 'key_up', 'type', 'paste', 'batch', 'clipboard_read', 'window_list', 'window_op', 'exec', 'launch', 'set_resolution']
+        },
+        steps: {
+          type: 'array',
+          description: 'batch 批量步骤数组（最多 10 步），每项含 action 及对应坐标/按键/文本/ms 参数',
+          items: { type: 'object' }
         },
         x: { type: 'number', description: 'X 坐标（click/double_click/mouse_move；drag 起点；window_op move）', default: 0 },
         y: { type: 'number', description: 'Y 坐标（同 x）', default: 0 },
@@ -71,8 +79,9 @@ export class WslDesktopTool implements Tool {
     }
   }
 
-  async execute(toolCall: ToolCall, onChunk?: (chunk: StreamChunk) => void): Promise<ToolResult> {
+  async execute(toolCall: ToolCall, onChunk?: (chunk: StreamChunk) => void, _signal?: AbortSignal, context?: ToolContext): Promise<ToolResult> {
     const action = (toolCall.arguments.action as string) || ''
+    const nativeVision = isNativeMultimodalModel(context?.model)
     const x = Number(toolCall.arguments.x) || 0
     const y = Number(toolCall.arguments.y) || 0
     const button = (toolCall.arguments.button as string) || 'left'
@@ -95,6 +104,10 @@ export class WslDesktopTool implements Tool {
         }
       }
 
+      if (action === 'batch') {
+        return await handleWslBatchAction(toolCall, nativeVision)
+      }
+
       let success = false
       let content = ''
       let screenshot: string | undefined
@@ -107,9 +120,11 @@ export class WslDesktopTool implements Tool {
             success = true
             screenshot = shot.dataUrl
             shotPath = shot.savedPath
-            content = shot.savedPath
-              ? `📸 桌面截图已获取，已留存：${shot.savedPath}\n需要看清画面内容时，调用 vision_analyze 并传 file_path="${shot.savedPath}"。`
-              : '📸 桌面截图已获取'
+            content = nativeVision
+              ? `📸 桌面最新画面帧已随原生多模态直传给你，可直接基于当前画面坐标规划下一步（支持 batch 连招），无需调用 vision_analyze。${shot.savedPath ? `（留存：${shot.savedPath}）` : ''}`
+              : shot.savedPath
+                ? `📸 桌面截图已获取，已留存：${shot.savedPath}\n需要看清画面内容时，调用 vision_analyze 并传 file_path="${shot.savedPath}"。`
+                : '📸 桌面截图已获取'
           } else {
             content = '❌ 截图失败，请确认工作区已启动'
           }

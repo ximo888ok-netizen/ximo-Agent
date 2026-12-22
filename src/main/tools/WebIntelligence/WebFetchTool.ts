@@ -50,6 +50,11 @@ const maxLength = Math.min((toolCall.arguments.maxLength as number) || (context?
 
     onChunk?.({ toolStatus: 'calling', toolName: 'web_fetch' })
 
+    const timeoutController = new AbortController()
+    const fetchTimer = setTimeout(() => timeoutController.abort(), 25_000)
+    const onParentAbort = (): void => timeoutController.abort()
+    signal?.addEventListener('abort', onParentAbort, { once: true })
+
     try {
       const response = await fetch(url, {
         headers: {
@@ -58,9 +63,17 @@ const maxLength = Math.min((toolCall.arguments.maxLength as number) || (context?
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
         },
-        signal,
+        signal: timeoutController.signal,
         redirect: 'follow'
       })
+
+      // 二次 SSRF 校验：防止公网 URL 经 301/302 重定向跳转至内网/回环/云元数据端点
+      if (response.url && response.url !== url) {
+        const redirectSsrf = checkSsrf(response.url)
+        if (redirectSsrf.blocked) {
+          return this.error(toolCall.id, redirectSsrf.reason || '重定向目标被 SSRF 安全策略拦截')
+        }
+      }
 
       if (!response.ok) {
         return this.error(toolCall.id, `抓取失败：HTTP ${response.status} ${response.statusText}`)
@@ -100,9 +113,12 @@ const maxLength = Math.min((toolCall.arguments.maxLength as number) || (context?
       }
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
-        return this.error(toolCall.id, '抓取已取消')
+        return this.error(toolCall.id, signal?.aborted ? '抓取已取消' : '抓取超时（25s 无响应）')
       }
       return this.error(toolCall.id, `抓取出错：${(e as Error).message}`)
+    } finally {
+      clearTimeout(fetchTimer)
+      signal?.removeEventListener('abort', onParentAbort)
     }
   }
 

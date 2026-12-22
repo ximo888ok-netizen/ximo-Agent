@@ -4,6 +4,7 @@ import { resolve, normalize, basename, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
+import { checkWriteAccess } from '@main/security-guard'
 
 /** 编辑前备份到临时目录 */
 async function snapshotFile(filePath: string): Promise<string | null> {
@@ -33,33 +34,47 @@ interface EditResult {
   updated: string
 }
 
-/** 在 content 中查找并替换 oldString */
+/** 在 content 中查找并替换 oldString（含 CRLF 自动对齐与多匹配检测） */
 function applyEdit(content: string, oldString: string, newString: string, replaceAll: boolean): EditResult {
   if (oldString === '') {
     return { applied: 0, matches: 0, updated: content }
   }
 
-  // 统计匹配数
+  let targetOld = oldString
+  let targetNew = newString
+  if (!content.includes(targetOld) && content.includes('\r\n') && !oldString.includes('\r\n') && oldString.includes('\n')) {
+    const crlfOld = oldString.replace(/\n/g, '\r\n')
+    if (content.includes(crlfOld)) {
+      targetOld = crlfOld
+      targetNew = newString.replace(/\r?\n/g, '\r\n')
+    }
+  }
+
+  // 统计匹配数：单次替换模式至少数到 2，以正确拦截多处歧义匹配
   let matches = 0
-  let idx = content.indexOf(oldString)
+  let idx = content.indexOf(targetOld)
   while (idx !== -1) {
     matches++
-    if (!replaceAll) break
-    idx = content.indexOf(oldString, idx + oldString.length)
+    if (!replaceAll && matches > 1) break
+    idx = content.indexOf(targetOld, idx + targetOld.length)
   }
 
   if (matches === 0) {
     return { applied: 0, matches: 0, updated: content }
   }
 
+  if (!replaceAll && matches > 1) {
+    return { applied: 0, matches, updated: content }
+  }
+
   if (replaceAll) {
-    const updated = content.split(oldString).join(newString)
+    const updated = content.split(targetOld).join(targetNew)
     return { applied: matches, matches, updated }
   }
 
   // 单次替换
-  const pos = content.indexOf(oldString)
-  const updated = content.slice(0, pos) + newString + content.slice(pos + oldString.length)
+  const pos = content.indexOf(targetOld)
+  const updated = content.slice(0, pos) + targetNew + content.slice(pos + targetOld.length)
   return { applied: 1, matches, updated }
 }
 
@@ -122,6 +137,12 @@ export class MultiEditTool implements Tool {
     }
 
     const normalized = normalize(resolve(filePath))
+
+    // 写入保护 — 与 file_edit / file_write 对齐，防止绕过目录白名单
+    const writeCheck = checkWriteAccess(normalized)
+    if (!writeCheck.allowed) {
+      return this.error(toolCall.id, writeCheck.reason || '写入被拒绝：路径不在允许范围内')
+    }
 
     if (!existsSync(normalized)) {
       return this.error(toolCall.id, `文件不存在：${normalized}`)

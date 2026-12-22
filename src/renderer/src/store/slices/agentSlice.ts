@@ -8,6 +8,8 @@ export type AgentSlice = Pick<StoreState,
   | 'showMcpPanel'
   | 'showSkillPanel'
   | 'showAgentSystemPanel'
+  | 'showComputerCenter'
+  | 'computerCenterTab'
   | 'activeExperts'
   | 'agentTodosByConv'
   | 'taskListCollapsedByConv'
@@ -22,6 +24,9 @@ export type AgentSlice = Pick<StoreState,
   | 'setShowMcpPanel'
   | 'setShowSkillPanel'
   | 'setShowAgentSystemPanel'
+  | 'setShowComputerCenter'
+  | 'setComputerCenterTab'
+  | 'openComputerCenter'
   | 'setRightPanelCollapsed'
   | 'toggleRightPanel'
   | 'openOfficePanel'
@@ -44,6 +49,8 @@ export const createAgentSlice: StateCreator<StoreState, [], [], AgentSlice> = (s
   showMcpPanel: false,
   showSkillPanel: false,
   showAgentSystemPanel: false,
+  showComputerCenter: false,
+  computerCenterTab: 'history',
   activeExperts: [],
   agentTodosByConv: {},
   taskListCollapsedByConv: {},
@@ -66,6 +73,12 @@ export const createAgentSlice: StateCreator<StoreState, [], [], AgentSlice> = (s
   setShowSkillPanel: (show) => set({ showSkillPanel: show }),
 
   setShowAgentSystemPanel: (show) => set({ showAgentSystemPanel: show }),
+
+  setShowComputerCenter: (show) => set({ showComputerCenter: show }),
+
+  setComputerCenterTab: (tab) => set({ computerCenterTab: tab }),
+
+  openComputerCenter: (tab = 'history') => set({ showComputerCenter: true, computerCenterTab: tab }),
 
   toggleExpert: (expertId) => set((s) => ({
     activeExperts: s.activeExperts.includes(expertId)

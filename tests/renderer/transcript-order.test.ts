@@ -11,6 +11,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { adaptMessages } from '../../src/renderer/src/lib/transcriptAdapter'
+import { partitionTurnItems } from '../../src/renderer/src/lib/transcriptGrouping'
 import type { ChatMessage, StreamingSegment } from '../../src/shared/types'
 
 const mkAssistant = (over: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -300,5 +301,35 @@ describe('adaptMessages — 流式过程按真实发生顺序交错', () => {
 
     expect(summaries[0]).toBe('项目上下文')
     expect(summaries[1]).toBe('$ git status')
+  })
+
+  it('partitionTurnItems 不把 liveTextOnly 正文挂载项当作思考段重复并入过程区', () => {
+    const segments: StreamingSegment[] = [{
+      reasoning: '第一步思考',
+      content: '初步结论',
+      toolCalls: [],
+      events: [
+        reasoningEvent('第一步思考'),
+        toolEvent('terminal_exec', 't1', '{"command":"Get-PSDrive"}', 'calling'),
+        toolEvent('terminal_exec', 't2', '{"command":"Test-Path C:\\\\temp"}', 'calling'),
+      ],
+    }]
+
+    const items = adaptMessages(
+      [mkAssistant({ content: '初步结论', reasoningContent: '第一步思考' })],
+      [],
+      'a1',
+      segments,
+    )
+    const parts = partitionTurnItems(items, 'a1', true, true)
+    expect(parts).toHaveLength(1)
+
+    // 过程区只应包含 1 段思考 + 2 条并行工具（绝不能把 liveTextOnly 挂载项再当思考段塞进去）
+    const reasoningInProcess = parts[0].processItems.filter((i) => i.kind === 'assistant')
+    const toolsInProcess = parts[0].processItems.filter((i) => i.kind === 'tool')
+    expect(reasoningInProcess).toHaveLength(1)
+    expect(toolsInProcess).toHaveLength(2)
+    // liveTextOnly 正文挂载项应留在 outsideItems 正文区
+    expect(parts[0].outsideItems.some((i) => i.kind === 'assistant' && i.id === 'a1')).toBe(true)
   })
 })

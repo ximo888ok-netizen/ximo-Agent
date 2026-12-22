@@ -86,7 +86,7 @@ export function MemoryPanel(): React.ReactElement | null {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={() => setShowMemoryPanel(false)}
     >
       <div
@@ -94,47 +94,52 @@ export function MemoryPanel(): React.ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="accent-tile flex h-9 w-9 items-center justify-center rounded-panel shadow-lg shadow-accent/20">
-              <Brain size={16} className="text-white" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-bg-surface-soft text-accent">
+              <Brain size={16} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-text-primary">{modeConfig.name} · 记忆</h2>
-              <p className="text-xs text-text-muted">
+              <h2 className="text-[15px] font-semibold text-text-primary">{modeConfig.name} · 记忆</h2>
+              <p className="mt-0.5 text-xs text-text-muted">
                 持久化指令 · 每次对话自动注入
                 {sessionWrites > 0 && ` · 本次会话 Agent 更新 ${sessionWrites} 次`}
               </p>
             </div>
           </div>
-          <button onClick={() => setShowMemoryPanel(false)} className="icon-btn rounded-card p-1.5">
+          <button type="button" onClick={() => setShowMemoryPanel(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭">
             <X size={16} />
           </button>
         </div>
 
         {/* 模式切换 — 面板内直接查看/编辑三个模式的记忆 */}
-        <div className="flex items-center gap-0.5 border-b border-border-subtle px-4 py-2">
-          {(['office', 'coding', 'design'] as Mode[]).map((m) => {
-            const active = editingMode === m
-            return (
-              <button
-                key={m}
-                onClick={() => setEditingMode(m)}
-                className={`flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-bg-hover hover:text-text-secondary'
-                }`}
-              >
-                <Icon name={MODE_CONFIGS[m].icon} size={13} />
-                {MODE_CONFIGS[m].name.replace('模式', '')}
-                {m === currentMode && <span className="h-1 w-1 rounded-full bg-current opacity-70" title="当前模式" />}
-              </button>
-            )
-          })}
-          <span className="ml-auto text-caption text-text-tertiary">三模式记忆相互独立</span>
+        <div className="flex items-center gap-2 border-b border-border-subtle bg-bg-surface px-6 py-2.5">
+          <div className="inline-flex items-center gap-0.5 rounded-card border border-border-subtle bg-bg-surface-soft p-0.5">
+            {(['office', 'coding', 'design'] as Mode[]).map((m) => {
+              const active = editingMode === m
+              return (
+                <button
+                  type="button"
+                  key={m}
+                  onClick={() => setEditingMode(m)}
+                  className={`flex items-center gap-1.5 rounded-control px-3 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-bg-surface font-semibold text-text-primary'
+                      : 'text-text-muted hover:text-text-primary'
+                  }`}
+                >
+                  <Icon name={MODE_CONFIGS[m].icon} size={12.5} />
+                  {MODE_CONFIGS[m].name.replace('模式', '')}
+                  {m === currentMode && <span className="h-1.5 w-1.5 rounded-full bg-accent" title="当前模式" />}
+                </button>
+              )
+            })}
+          </div>
+          <span className="ml-auto text-caption text-text-muted">三模式记忆相互独立</span>
         </div>
 
         {/* 编辑区 */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-4">
           {loading ? (
             <SpinnerBlock className="flex-1" />
           ) : parsed.mode === 'freeform' ? (
@@ -187,7 +192,7 @@ export function MemoryPanel(): React.ReactElement | null {
         </div>
 
         {/* 底栏：用量 + 操作 */}
-        <div className="flex items-center justify-between border-t border-border-subtle px-4 py-2">
+        <div className="flex items-center justify-between border-t border-border-subtle px-6 py-3">
           <span className={`text-caption ${overBudget ? 'text-state-warning' : 'text-text-muted'}`}>
             {contentLines} / {LINE_BUDGET} 行 · {built.trim() ? built.trim().length : 0} 字符
             {overBudget && ' · 超出建议行数，记忆越精简越有效'}
@@ -236,16 +241,17 @@ function MemorySection({
   return (
     <div className="rounded-panel border border-border-subtle bg-bg-surface-soft">
       <button
+        type="button"
         onClick={onToggle}
-        className="flex w-full items-center gap-2 rounded-panel px-3 py-2 text-left transition-colors hover:bg-bg-hover active:scale-[0.97]"
+        className="flex w-full items-center gap-2 rounded-panel px-4 py-2.5 text-left transition-colors hover:bg-bg-hover"
       >
-        <span className="flex-1 text-xs font-medium text-text-secondary">{title}</span>
+        <span className="flex-1 text-[13px] font-medium text-text-primary">{title}</span>
         <span className="text-caption text-text-tertiary">{hint}</span>
-        <span className="text-caption tabular-nums text-text-tertiary">{lines > 0 ? `${lines} 条` : '空'}</span>
+        <span className="font-mono text-caption tabular-nums text-text-tertiary">{lines > 0 ? `${lines} 条` : '空'}</span>
         <ChevronDown size={13} className={`shrink-0 text-text-muted transition-transform ${collapsed ? '-rotate-90' : ''}`} />
       </button>
       {!collapsed && (
-        <div className="px-2 pb-2">
+        <div className="px-3 pb-3">
           <textarea
             value={value}
             onChange={(e) => onChange(e.target.value)}

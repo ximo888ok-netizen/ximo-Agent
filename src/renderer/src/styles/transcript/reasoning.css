@@ -12,8 +12,8 @@
   50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--theme-color) 22%, transparent); }
 }
 @keyframes tlTailBreath {
-  0%, 100% { border-left-color: color-mix(in srgb, var(--theme-color) 42%, transparent); }
-  50%      { border-left-color: var(--theme-color); }
+  0%, 100% { border-color: color-mix(in srgb, var(--theme-color) 16%, transparent); }
+  50%      { border-color: color-mix(in srgb, var(--theme-color) 38%, transparent); }
 }
 
 /* ── 推理面板（独立形态，用于非折叠场景）── */
@@ -67,12 +67,29 @@
 
    两条渲染路径（独立推理面板 / 过程区内联推理）**共用这一条规则** ——
    原先它们各写一份 padding，同一段推理在两种形态下左边缘会差开。 */
+/* ── 推理块包裹容器（确保正文与「收起/展开思考链」按钮完整成组，不被下方工具卡遮挡）── */
+.reasoning-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+}
+
 .reasoning-body {
+  width: 100%;
   margin-left: -14px;
-  padding: 8px 0 8px 12px;
+  padding: 6px 0 6px 12px;
   border-left: 2px solid color-mix(in srgb, var(--theme-color) 20%, transparent);
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+/* 在 .op-track 过程流内部复用外层唯一运行导轨，消除双竖线重叠 */
+.turn-collapse__body.op-track .reasoning-body {
+  margin-left: 0;
+  padding: 2px 0;
+  border-left: none;
 }
 
 /* ── 思考链限高 ──
@@ -90,8 +107,8 @@
   overflow: hidden;
 }
 .reasoning-clamp:not(.reasoning-clamp--open) {
-  -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 68%, transparent 100%);
+  mask-image: linear-gradient(to bottom, black 68%, transparent 100%);
 }
 .reasoning-clamp--open {
   max-height: none;
@@ -102,20 +119,21 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 2px 0 0 -8px;
-  padding: 3px 8px;
-  border: none;
+  margin: 2px 0 2px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  border-radius: 7px;
-  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart);
+  border-radius: 999px;
+  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
 }
 .reasoning-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
+  background: var(--bg-surface-soft);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
 }
 .reasoning-toggle__chevron {
   transition: transform 0.25s var(--ease-out-quart);
@@ -143,31 +161,32 @@
    （-12px / +12px ⇒ 净位移 0）。否则这一行会比上面几行多缩进，
    同一个推理块里段落左边缘参差，读起来就是"对不齐"。 */
 .reasoning-text__p--tail {
-  margin-left: -12px;
-  padding: 5px 10px 5px 12px;
-  border-left: 2px solid color-mix(in srgb, var(--theme-color) 42%, transparent);
-  border-radius: 0 8px 8px 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--theme-color) 18%, transparent);
   background: linear-gradient(
     to right,
-    color-mix(in srgb, var(--theme-color) 9%, transparent),
-    transparent 78%
+    color-mix(in srgb, var(--theme-color) 7%, var(--bg-surface-soft)),
+    color-mix(in srgb, var(--theme-color) 2%, transparent) 85%
   );
-  animation: tlTailBreath 1.8s ease-in-out infinite;
+  color: var(--text-primary);
+  animation: tlTailBreath 2s ease-in-out infinite;
 }
 
 /* ── TurnCollapse ── */
 .turn-collapse {
-  margin: 8px 0;
+  margin: 6px 0 10px;
 }
 .turn-collapse__head {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px;
+  padding: 5px 13px 5px 10px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--text-muted);
-  font-size: 12px;
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.35;
   cursor: pointer;
   border-radius: 999px;
   transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
@@ -175,14 +194,24 @@
 .turn-collapse__head:hover {
   background: var(--bg-hover);
   border-color: var(--border-DEFAULT);
-  color: var(--text-secondary);
+  color: var(--text-primary);
+}
+.turn-collapse__head:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--theme-color) 45%, transparent);
+  outline-offset: 2px;
+}
+.turn-collapse__done-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 .turn-collapse__label {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
 }
 .turn-collapse__chevron {
-  transition: transform 0.25s var(--ease-out-quart);
+  color: var(--text-muted);
+  transition: transform 0.22s var(--ease-out-quart), color var(--dur-fast) ease;
 }
 .turn-collapse__chevron--open {
   transform: rotate(90deg);
@@ -197,21 +226,13 @@
   animation: tlNodePulse 1.6s ease-in-out infinite;
 }
 
-/* ── 过程区：纯平铺 ──
-   这里刻意**没有**轨道、节点、缩进。
-   曾做过一版"执行时间线"（贯穿轨道 + 每步一个状态节点），退掉了 ——
-   时间线是「**回顾**」的隐喻，而这里要表达的是「**正在流出**」：
-   轨道与缩进会让内容像是被装进一个容器，装饰比内容本身还抢眼。
-   参考的成熟实现也都是纯平铺：内容一条一条往下追加，
-   没有任何东西固定在某处原地更新。
-   状态则跟着内容走 —— 哪一步在跑，那一步自己带状态（行内文字 + 左侧强调条）。 */
 .turn-collapse__body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .turn-collapse__head + .turn-collapse__body {
-  margin-top: 9px;
+  margin-top: 8px;
 }
 /* 收起时**真正**隐藏过程。
    这条规则原先缺失 —— "折叠"只转了箭头，内容始终全量铺开，
@@ -232,8 +253,8 @@
   gap: 8px;
   padding: 5px 12px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--theme-color) 16%, var(--border-subtle));
-  background: color-mix(in srgb, var(--theme-color) 7%, var(--bg-elevated));
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
 }
 .msg-waiting__pulse {
   width: 7px;

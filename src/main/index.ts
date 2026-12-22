@@ -8,6 +8,7 @@ import { registerFsHandlers } from './ipc/fs-handlers'
 import { registerNetworkHandlers } from './ipc/network-handlers'
 import { registerDataHandlers } from './ipc/data-handlers'
 import { registerSystemHandlers } from './ipc/system-handlers'
+import { registerInnovationHandlers } from './ipc/innovation-handlers'
 import { registerVoiceHandlers } from './voice/voice-ipc'
 import { registerXimoHostCamProtocol } from './host/cam-protocol'
 import { WSL_STREAM_URL, agentWorkspaceManager } from './tools/AgentWorkspace/AgentWorkspaceManager'
@@ -36,6 +37,7 @@ registerNetworkHandlers()
 registerUpdateHandlers()
 registerDataHandlers()
 registerSystemHandlers()
+registerInnovationHandlers()
 registerVoiceHandlers()
 
 // 全局异常兜底，防止未捕获异常导致应用崩溃
@@ -47,11 +49,15 @@ process.on('unhandledRejection', (reason) => {
 })
 
 app.whenReady().then(() => {
-  // 注册 ximobg:// 协议处理器 — 用于渲染进程加载本地背景图
+  // 注册 ximobg:// 协议处理器 — 仅放行图片扩展名，防止绕过 CSP 读取任意本地文件
   // URL 格式: ximobg://bg/<encodeURIComponent(文件路径)>
+  const ALLOWED_BG_EXTS = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i
   protocol.handle('ximobg', (request) => {
     const urlObj = new URL(request.url)
     const filePath = decodeURIComponent(urlObj.pathname.slice(1))
+    if (!ALLOWED_BG_EXTS.test(filePath)) {
+      return new Response('Forbidden', { status: 403 })
+    }
     return net.fetch(pathToFileURL(filePath).href)
   })
 
@@ -89,17 +95,30 @@ app.whenReady().then(() => {
   })
 })
 
-app.on('before-quit', async () => {
-  // 确保防抖中的会话数据落盘，避免退出时丢失最后 500ms 的变更
-  try {
-    const { flushSaveConversations } = await import('./store')
-    await flushSaveConversations()
-  } catch { /* ignore */ }
+let isQuitting = false
+app.on('before-quit', (event) => {
+  if (isQuitting) return
+  isQuitting = true
+  event.preventDefault()
+  void (async () => {
+    // 同步落盘会话、归还隔离软件窗口、释放定时采集器与 MCP 子进程（总超时 4s 兜底，不卡死退出）
+    await Promise.race([
+      Promise.allSettled([
+        import('./store').then(({ flushSaveConversations }) => flushSaveConversations()),
+        import('./tools/ComputerUse/AppIsolation/AppIsolationManager').then(({ appIsolationManager }) => appIsolationManager.releaseAll()),
+        import('./ComputerHistory/history-store').then(({ computerHistoryStore }) => computerHistoryStore.dispose()),
+        import('./ipc/mcp-session').then(({ invalidateMcpSession }) => invalidateMcpSession()),
+      ]),
+      new Promise((r) => setTimeout(r, 4_000)),
+    ])
+    app.quit()
+  })()
 })
 
 app.on('window-all-closed', () => {
-  // 关闭 pi-computer-use Helper
+  // 关闭 pi-computer-use Helper 与全屏泛光 Overlay
   import('./tools/ComputerUse/PiBridge').then(({ piBridge }) => piBridge.dispose()).catch(() => {})
+  import('./ComputerOverlay/overlay-manager').then(({ computerOverlay }) => computerOverlay.dispose()).catch(() => {})
   if (process.platform !== 'darwin') {
     app.quit()
   }

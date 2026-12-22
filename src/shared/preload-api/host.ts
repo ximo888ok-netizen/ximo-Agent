@@ -34,6 +34,12 @@ export const hostApi = {
       ipcRenderer.invoke('host:desktop', action, params),
     /** 单帧截图 — 画面流不可用时的兜底 */
     screenSnapshot: (): Promise<HostScreenSnapshot> => ipcRenderer.invoke('host:screenSnapshot'),
+    /** 列出远程任务的工作区快照（btrfs/硬链接） */
+    listSnapshots: (taskId: string): Promise<{ ok: boolean; snapshots?: string[]; error?: string }> =>
+      ipcRenderer.invoke('host:listSnapshots', taskId),
+    /** 一键时间旅行回滚远程任务工作区（默认回滚到 pre_task 任务前快照） */
+    rollbackSnapshot: (taskId: string, snapId?: string): Promise<{ ok: boolean; rolledBack?: string; snap?: string; error?: string }> =>
+      ipcRenderer.invoke('host:rollbackSnapshot', taskId, snapId),
     /** 屏幕几何（类型别名，数据经 desktop('screen.size') 取得） */
     screenSize: (): Promise<DesktopScreenSize | null> =>
       ipcRenderer.invoke('host:desktop', 'screen.size').then((r: { ok: boolean; data?: unknown }) =>

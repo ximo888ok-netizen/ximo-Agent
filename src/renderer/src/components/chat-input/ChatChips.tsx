@@ -1,4 +1,4 @@
-import { Paperclip, AtSign, X, Image as ImageIcon, Palette, Box } from 'lucide-react'
+import { Paperclip, X, Image as ImageIcon, Palette, Box } from 'lucide-react'
 import { getAgentById } from '@renderer/agents'
 import type { Mode } from '@shared/types'
 import { STYLE_CATALOG, COMPONENT_CATALOG } from './constants'

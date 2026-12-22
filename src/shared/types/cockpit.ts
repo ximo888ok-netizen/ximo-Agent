@@ -16,6 +16,8 @@ export interface TaskDispatchMsg {
   task: string
   /** 权限模式，缺省用主机配置 */
   mode?: string
+  /** 显式标记需要独占桌面显示（GUI 任务）；缺省按运行期 desktop 调用自动抢占显示锁 */
+  requiresGui?: boolean
 }
 
 export interface TaskCancelMsg { t: 'task.cancel'; id: string }
@@ -91,21 +93,26 @@ export type HostMsg = HelloMsg | TaskAcceptedMsg | TaskStatusMsg | TaskChunkMsg
  *  DesktopAction 类型从本数组派生：新增动作只需加进数组（忘加 = 类型不存在，
  *  typecheck 立即红），「union 与数组漂移 → 运行时拒绝合法动作」在结构上不可能发生。 */
 export const DESKTOP_ACTIONS = [
-  'window.list',   // 结构化窗口树（按进程分组）
-  'window.op',     // activate/close/move/resize/minimize/maximize/restore
-  'app.launch',    // 启动应用（脱离会话常驻）
-  'app.list',      // 运行中的应用（按进程聚合窗口）
-  'app.available', // 可启动的应用清单（扫描 .desktop 条目，避免猜应用名）
-  'key',           // 按键（如 "ctrl+s"、"Return"）
-  'type',          // 输入文本到聚焦窗口
-  'active',        // 当前聚焦窗口
-  'mouse.move',    // 移动鼠标（x,y）
-  'mouse.click',   // 点击（x,y,button）
-  'mouse.scroll',  // 滚动（direction: up/down/left/right, amount）
-  'screen.size',   // 屏幕几何（width/height，交互坐标映射用）
-  'clipboard.read',  // 读剪贴板（读取 GUI 应用内容的最快通路，零截图）
-  'clipboard.write', // 写剪贴板（text：随后用 key ctrl+v 粘到目标应用）
-  'screen.snapshot', // 单帧截图（base64 data URL）— 纯 API 不够用时的兜底感知
+  'window.list',        // 结构化窗口树（按进程分组）
+  'window.op',          // activate/close/move/resize/minimize/maximize/restore
+  'app.launch',         // 启动应用（脱离会话常驻）
+  'app.list',           // 运行中的应用（按进程聚合窗口）
+  'app.available',      // 可启动的应用清单（扫描 .desktop 条目，避免猜应用名）
+  'key',                // 按键（如 "ctrl+s"、"Return"）
+  'key.down',           // 按住按键（与 mouse.click 组合手势，用完需 key.up）
+  'key.up',             // 松开按键
+  'type',               // 输入文本到聚焦窗口
+  'paste',              // 经剪贴板粘贴（CJK 安全通道：写剪贴板 + ctrl+v）
+  'active',             // 当前聚焦窗口
+  'mouse.move',         // 移动鼠标（x,y）
+  'mouse.click',        // 点击（x,y,button）
+  'mouse.double_click', // 双击（x,y）
+  'mouse.drag',         // 拖拽（x,y → x2,y2）
+  'mouse.scroll',       // 滚动（direction: up/down/left/right, amount）
+  'screen.size',        // 屏幕几何（width/height，交互坐标映射用）
+  'clipboard.read',     // 读剪贴板（读取 GUI 应用内容的最快通路，零截图）
+  'clipboard.write',    // 写剪贴板（text：随后用 key ctrl+v 粘到目标应用）
+  'screen.snapshot',    // 单帧截图（base64 data URL）— 纯 API 不够用时的兜底感知
 ] as const
 
 /** 桌面动作类型 — 由 DESKTOP_ACTIONS 数组派生（单一来源，勿手写 union） */
@@ -185,6 +192,16 @@ export interface HostHealth {
   desktop?: { enabled: boolean; display: string }
   /** 沙箱模式（阶段 D5）— 'uid'=每任务专用系统用户；'process'=仅进程隔离（能力降级） */
   sandbox?: { mode: 'uid' | 'process'; pool: number; reason?: string }
+  /** 双轨调度与显示锁实时状态（非 GUI 并发 + GUI 独占显示锁） */
+  scheduler?: {
+    maxConcurrent: number
+    activeTotal: number
+    activeGui: number
+    activeNonGui: number
+    queuedTotal: number
+    displayOwnerTaskId: string | null
+    displayWaitingCount: number
+  }
   error?: string
 }
 

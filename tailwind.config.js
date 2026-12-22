@@ -101,14 +101,16 @@ export default {
          * 都不划算，因此改用 Windows 自家设计成对的 Segoe UI + 微软雅黑。
          */
         sans: [
+          'Segoe UI Variable',
           'Segoe UI',
+          'HarmonyOS Sans SC',
+          'PingFang SC',
           'Microsoft YaHei UI',
-          'Microsoft YaHei',
           'system-ui',
           '-apple-system',
           'sans-serif'
         ],
-        mono: ['Cascadia Mono', 'Consolas', 'SF Mono', 'ui-monospace', 'monospace']
+        mono: ['Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'Consolas', 'SF Mono', 'ui-monospace', 'monospace']
       },
       /*
        * 圆角单轨 — 全部收敛到 base.css 的 --radius-* 三档变量

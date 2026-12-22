@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import {
-  Plus, Pencil, Trash2, Zap, Loader2, CheckCircle2, XCircle, Server
+  Plus, Pencil, Trash2, Zap, Loader2, CheckCircle2, XCircle
 } from 'lucide-react'
 import type { AppSettings, ProviderConfig, TestResult } from '@shared/types'
 import { SectionTitle } from './shared-components'
 import { DEEPSEEK_PROVIDER_ID } from '@renderer/lib/providers'
+import { ProviderLogo, ModelLogo } from '@renderer/components/shared/ModelLogo'
 import { toDraft, parseModels, type DraftState } from './provider-helpers'
 import { ProviderDraftForm } from './ProviderDraftForm'
 
@@ -103,12 +104,12 @@ export function ProvidersSection({
             : 'border-border-subtle bg-bg-elevated hover:border-border-hover'
         }`}
       >
-        <Server size={16} className={activeId === DEEPSEEK_PROVIDER_ID ? 'text-accent' : 'text-text-muted'} />
+        <ProviderLogo id={DEEPSEEK_PROVIDER_ID} name="DeepSeek" size={18} />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-text-primary">DeepSeek（内置）</p>
-          <p className="text-caption text-text-muted">deepseek-v4-pro / deepseek-flash · 1M 上下文 · 密钥在上方配置</p>
+          <p className="text-caption text-text-muted">deepseek-v4-pro / deepseek-flash (V4.1-1214) · 1M 上下文 · 密钥在上方配置</p>
         </div>
-        {activeId === DEEPSEEK_PROVIDER_ID && <span className="h-1.5 w-1.5 rounded-full bg-accent shadow-glow" />}
+        {activeId === DEEPSEEK_PROVIDER_ID && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
       </button>
 
       {/* 自定义服务商列表 */}
@@ -123,13 +124,29 @@ export function ProvidersSection({
             }`}
           >
             <div className="flex items-center gap-3">
-              <Server size={16} className={isActive ? 'text-accent' : 'text-text-muted'} />
+              <ProviderLogo id={p.id} name={p.name} baseUrl={p.baseUrl} models={p.models} size={18} />
               <div className="flex-1 min-w-0">
                 <p className="truncate text-sm font-medium text-text-primary">{p.name}</p>
                 <p className="truncate text-caption text-text-muted">
                   {p.baseUrl} · {p.models.length} 个模型
                   {p.contextWindowTokens ? ` · ${(p.contextWindowTokens / 1000).toFixed(0)}K 上下文` : ''}
                 </p>
+                {p.models.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {p.models.slice(0, 6).map((m) => (
+                      <span
+                        key={m}
+                        className="inline-flex items-center gap-1 rounded-control border border-border-subtle bg-bg-surface px-1.5 py-0.5 text-[11px] text-text-secondary"
+                      >
+                        <ModelLogo model={m} providerId={p.id} providerName={p.name} baseUrl={p.baseUrl} size={11} fallback="server" />
+                        <span className="max-w-[120px] truncate">{m}</span>
+                      </span>
+                    ))}
+                    {p.models.length > 6 && (
+                      <span className="text-[11px] text-text-muted">+{p.models.length - 6}</span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {!isActive && (

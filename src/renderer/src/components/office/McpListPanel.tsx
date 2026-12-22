@@ -148,53 +148,57 @@ export function McpListPanel(): React.ReactElement {
   return (
     <div className="flex h-full flex-col">
       {/* 头部 — 启用统计 + 导入操作（标题由外层浮层提供） */}
-      <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-2 shrink-0">
-        <span className="min-w-0 truncate text-caption text-text-muted" title={`已启用 ${enabledCount} / 共 ${servers.length} 个服务器`}>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-6 py-2.5">
+        <span className="min-w-0 truncate text-xs text-text-muted" title={`已启用 ${enabledCount} / 共 ${servers.length} 个服务器`}>
           {servers.length > 0
             ? `已启用 ${enabledCount}/${servers.length}${enabledCount < servers.length ? ' · 有未启用的服务器' : ''}`
             : '未导入任何服务器'}
         </span>
         <button
+          type="button"
           onClick={() => setShowImport(true)}
-          className="flex shrink-0 items-center gap-1 rounded-card bg-accent/10 px-2 py-1 text-caption font-medium text-accent transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-accent/20 active:scale-[0.97]"
+          className="btn-liquid flex shrink-0 items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-semibold"
         >
-          <Upload size={11} />
+          <Upload size={12.5} />
           导入
         </button>
       </div>
 
       {/* 工具条 — 有内容时才出现；未启用的排在前面，方便发现被忽略的服务器 */}
       {servers.length > 0 && (
-        <div className="flex items-center gap-2 px-4 py-2 shrink-0">
-          <div className="flex flex-1 items-center gap-1.5 rounded-card border border-border bg-bg-input px-2 py-1">
-            <Search size={11} className="shrink-0 text-text-muted" />
+        <div className="flex shrink-0 items-center gap-2.5 px-6 py-3">
+          <div className="flex h-9 flex-1 items-center gap-2 rounded-card border border-border bg-bg-input px-3">
+            <Search size={13} className="shrink-0 text-text-muted" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索名称或启动命令…"
-              className="min-w-0 flex-1 bg-transparent text-caption text-text-primary placeholder:text-text-muted focus-ring"
+              className="min-w-0 flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-muted focus-ring"
             />
             {query && (
-              <button onClick={() => setQuery('')} className="icon-btn rounded-control p-0.5" title="清空搜索">
-                <X size={11} />
+              <button type="button" onClick={() => setQuery('')} className="icon-btn rounded-control p-0.5" title="清空搜索">
+                <X size={12} />
               </button>
             )}
           </div>
           <button
+            type="button"
             onClick={() => setDisabledFirst(!disabledFirst)}
-            className={`flex shrink-0 items-center gap-1 rounded-card px-2 py-1 text-caption transition-colors ${
-              disabledFirst ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-bg-hover hover:text-text-secondary'
+            className={`flex h-9 shrink-0 items-center gap-1.5 rounded-card border px-3 text-xs font-medium transition-colors ${
+              disabledFirst
+                ? 'border-accent/25 bg-accent/10 text-accent'
+                : 'border-border-subtle bg-bg-surface-soft text-text-secondary hover:border-border-DEFAULT hover:text-text-primary'
             }`}
             title="把未启用的排到最前面"
           >
-            <ArrowUpNarrowWide size={11} />
+            <ArrowUpNarrowWide size={12.5} />
             未启用优先
           </button>
         </div>
       )}
 
       {/* 服务器列表 */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {servers.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
             <div className="h-10 w-10 items-center justify-center rounded-panel bg-bg-elevated text-text-muted mb-2 flex">

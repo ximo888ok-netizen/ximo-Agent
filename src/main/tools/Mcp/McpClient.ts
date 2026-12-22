@@ -2,6 +2,10 @@ import { spawn, type ChildProcess } from 'child_process'
 import { app } from 'electron'
 import type { McpServerConfig } from '@shared/types'
 import type { McpToolSchema } from './mcp-session'
+import { McpStreamableHttpTransport } from './mcp-streamable-http'
+import type { McpPromptItem, McpResourceItem } from './progressive-discovery'
+
+const MCP_PROTOCOL_VERSION = '2025-03-26'
 
 // ---------------------------------------------------------------------------
 // MCP JSON-RPC 客户端 — 轻量级实现，不依赖 @modelcontextprotocol/sdk
@@ -36,6 +40,7 @@ interface JsonRpcResponse {
 export class McpClient {
   private server: McpServerConfig
   private proc: ChildProcess | null = null
+  private httpTransport: McpStreamableHttpTransport | null = null
   private nextId = 1
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private buffer = ''
@@ -69,6 +74,9 @@ export class McpClient {
       windowsHide: true
     })
 
+    // 防止子进程崩溃后写入 stdin 触发未捕获 EPIPE
+    this.proc.stdin?.on('error', () => { /* handled by process exit/error */ })
+
     // 监听 stdout — 逐行解析 JSON-RPC 响应
     this.proc.stdout?.on('data', (data: Buffer) => {
       this.buffer += data.toString('utf-8')
@@ -99,38 +107,43 @@ export class McpClient {
       this.pending.clear()
     })
 
-    // 发送 initialize
+    // 发送 initialize（MCP 2.0 / 2025-03-26）
     await this.sendRequest('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'ximo-agent', version: app.getVersion() }
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: { roots: { listChanged: false } },
+      clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.0' }
     })
 
     // 发送 initialized 通知
     this.sendNotification('notifications/initialized', {})
   }
 
-  /** HTTP/SSE 传输 — 通过 fetch 发送 JSON-RPC 请求 */
+  /** MCP 2.0 Streamable HTTP 传输（兼容经典 HTTP/SSE 端点） */
   private async connectHttp(): Promise<void> {
     if (!this.server.url) {
       throw new Error(`MCP 服务器 "${this.server.name}" 缺少 url 字段`)
     }
+    this.httpTransport = new McpStreamableHttpTransport(
+      this.server.url,
+      this.server.headers,
+      this.requestTimeoutMs
+    )
 
     // 发送 initialize
-    await this.sendHttpRequest({
+    await this.httpTransport.send({
       jsonrpc: '2.0',
       id: this.nextId++,
       method: 'initialize',
       params: {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: { name: 'ximo-agent', version: app.getVersion() }
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: { roots: { listChanged: false } },
+        clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.0' }
       }
     })
 
-    // 发送 initialized 通知（HTTP 模式下也是 POST，但不需要响应）
+    // 发送 initialized 通知（Streamable HTTP 模式下同样 POST，服务端返回 202 或空）
     try {
-      await this.sendHttpRequest({
+      await this.httpTransport.send({
         jsonrpc: '2.0',
         method: 'notifications/initialized',
         params: {}
@@ -166,16 +179,15 @@ export class McpClient {
   /** 发送 JSON-RPC 请求（stdio 模式） */
   private sendRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      if (!this.proc || !this.proc.stdin) {
-        reject(new Error('MCP 进程未启动'))
+      if (!this.proc || !this.proc.stdin || this.proc.stdin.destroyed || !this.proc.stdin.writable) {
+        reject(new Error('MCP 进程未启动或标准输入已关闭'))
         return
       }
 
       const id = this.nextId++
       const msg: JsonRpcRequest = { jsonrpc: '2.0', id, method, params }
-      this.pending.set(id, { resolve, reject })
 
-      // 超时保护
+      // 超时保护 — resolve/reject 任一路径均清除定时器，避免泄漏
       const timeout = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id)
@@ -183,12 +195,16 @@ export class McpClient {
         }
       }, this.requestTimeoutMs)
 
-      // 成功后清除超时
-      const originalResolve = this.pending.get(id)!.resolve
-      this.pending.get(id)!.resolve = (v: unknown) => {
-        clearTimeout(timeout)
-        originalResolve(v)
-      }
+      this.pending.set(id, {
+        resolve: (v: unknown) => {
+          clearTimeout(timeout)
+          resolve(v)
+        },
+        reject: (e: Error) => {
+          clearTimeout(timeout)
+          reject(e)
+        },
+      })
 
       this.proc.stdin.write(JSON.stringify(msg) + '\n')
     })
@@ -196,67 +212,69 @@ export class McpClient {
 
   /** 发送 JSON-RPC 通知（不需要响应） */
   private sendNotification(method: string, params: Record<string, unknown>): void {
-    if (!this.proc || !this.proc.stdin) return
+    if (!this.proc || !this.proc.stdin || this.proc.stdin.destroyed || !this.proc.stdin.writable) return
     const msg = { jsonrpc: '2.0' as const, method, params }
     this.proc.stdin.write(JSON.stringify(msg) + '\n')
   }
 
-  /** 发送 HTTP JSON-RPC 请求 */
-  private async sendHttpRequest(msg: JsonRpcRequest | { jsonrpc: '2.0'; method: string; params: Record<string, unknown> }): Promise<unknown> {
-    const resp = await fetch(this.server.url!, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(this.server.headers || {}) },
-      body: JSON.stringify(msg)
-    })
-
-    if (!resp.ok) {
-      throw new Error(`MCP HTTP 请求失败: ${resp.status} ${resp.statusText}`)
+  /** 统一派发 RPC 请求（stdio / Streamable HTTP） */
+  private async rpcCall(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (this.server.transport === 'stdio') {
+      return this.sendRequest(method, params)
     }
-
-    // 如果是通知（无 id），服务器可能返回 202 或空 body
-    if (!('id' in msg)) return null
-
-    const json = await resp.json() as JsonRpcResponse
-    if (json.error) {
-      throw new Error(json.error.message || `MCP 错误 (code=${json.error.code})`)
-    }
-    return json.result
-  }
-
-  /** 调用 HTTP JSON-RPC 请求 */
-  private async sendHttpRequestWithId(method: string, params: Record<string, unknown>): Promise<unknown> {
-    const id = this.nextId++
-    return this.sendHttpRequest({ jsonrpc: '2.0', id, method, params })
+    if (!this.httpTransport) throw new Error('MCP HTTP 传输未初始化')
+    return this.httpTransport.send({ jsonrpc: '2.0', id: this.nextId++, method, params })
   }
 
   /** 获取工具列表 */
   async listTools(): Promise<McpToolSchema[]> {
-    let result: unknown
-    if (this.server.transport === 'stdio') {
-      result = await this.sendRequest('tools/list', {})
-    } else {
-      result = await this.sendHttpRequestWithId('tools/list', {})
-    }
-
+    const result = await this.rpcCall('tools/list', {})
     const toolsResult = result as { tools?: McpToolSchema[] } | null
     return toolsResult?.tools || []
   }
 
   /** 调用工具 */
   async callTool(name: string, args: Record<string, unknown>): Promise<{ content: unknown; isError?: boolean }> {
-    let result: unknown
-    if (this.server.transport === 'stdio') {
-      result = await this.sendRequest('tools/call', { name, arguments: args })
-    } else {
-      result = await this.sendHttpRequestWithId('tools/call', { name, arguments: args })
-    }
-
+    const result = await this.rpcCall('tools/call', { name, arguments: args })
     return result as { content: unknown; isError?: boolean }
+  }
+
+  /** MCP 2.0：列出服务器暴露的 Resources */
+  async listResources(): Promise<McpResourceItem[]> {
+    const result = await this.rpcCall('resources/list', {})
+    return ((result as { resources?: McpResourceItem[] } | null)?.resources) ?? []
+  }
+
+  /** MCP 2.0：读取单个 Resource 文本内容 */
+  async readResource(uri: string): Promise<string> {
+    const result = await this.rpcCall('resources/read', { uri })
+    const contents = (result as { contents?: Array<{ text?: string }> } | null)?.contents ?? []
+    return contents.map((c) => c.text ?? '').filter(Boolean).join('\n')
+  }
+
+  /** MCP 2.0：列出服务器暴露的 Prompts */
+  async listPrompts(): Promise<McpPromptItem[]> {
+    const result = await this.rpcCall('prompts/list', {})
+    return ((result as { prompts?: McpPromptItem[] } | null)?.prompts) ?? []
+  }
+
+  /** MCP 2.0：获取 Prompt 模板内容 */
+  async getPrompt(name: string, args?: Record<string, string>): Promise<string> {
+    const result = await this.rpcCall('prompts/get', { name, arguments: args ?? {} })
+    const msgs = (result as { messages?: Array<{ content?: { text?: string } | string }> } | null)?.messages ?? []
+    return msgs
+      .map((m) => (typeof m.content === 'string' ? m.content : m.content?.text ?? ''))
+      .filter(Boolean)
+      .join('\n')
   }
 
   /** 断开连接 */
   async disconnect(): Promise<void> {
     this.connected = false
+    if (this.httpTransport) {
+      await this.httpTransport.close()
+      this.httpTransport = null
+    }
     if (this.proc) {
       try {
         this.proc.stdin?.end()

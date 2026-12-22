@@ -42,5 +42,9 @@ export const SLASH_COMMANDS_BY_MODE: Record<string, Array<{ cmd: string; label: 
 }
 
 export function getSlashCommands(mode: string): Array<{ cmd: string; label: string; systemHint: string }> {
-  return SLASH_COMMANDS_BY_MODE[mode] || []
+  const modeList = SLASH_COMMANDS_BY_MODE[mode] || []
+  return [
+    ...modeList,
+    { cmd: '/persistent', label: '切换持续模式 (Persistent)', systemHint: '' },
+  ]
 }

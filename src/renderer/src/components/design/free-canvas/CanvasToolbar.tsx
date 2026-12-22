@@ -42,18 +42,15 @@ export function CanvasToolbar({
       {/* 场景选择器 */}
       <div className="relative">
         <button
+          type="button"
           onClick={onToggleScenarioPicker}
-          className="flex items-center gap-1 rounded-card px-2 py-1 text-caption font-medium transition-colors"
-          style={currentScenario ? {
-            backgroundColor: 'rgba(99,102,241,0.12)',
-            color: '#818cf8',
-          } : undefined}
+          className={`flex items-center gap-1 rounded-control px-2.5 py-1 text-xs font-medium transition-colors ${
+            currentScenario ? 'bg-accent/12 text-accent' : 'text-text-muted hover:bg-bg-hover hover:text-text-primary'
+          }`}
         >
-          {ScenarioIcon ? <ScenarioIcon size={11} /> : <Layout size={11} />}
-          <span className={currentScenario ? '' : 'text-text-muted'}>
-            {currentScenario ? currentScenario.name : '场景'}
-          </span>
-          <ChevronDown size={11} className="opacity-50" />
+          {ScenarioIcon ? <ScenarioIcon size={12} /> : <Layout size={12} />}
+          <span>{currentScenario ? currentScenario.name : '场景'}</span>
+          <ChevronDown size={11} className="opacity-60" />
         </button>
         {showScenarioPicker && (
           <ScenarioPicker
@@ -120,16 +117,17 @@ export function CanvasToolbar({
 
       {/* 发送给 Agent */}
       <button
+        type="button"
         onClick={onSendToAgent}
         disabled={canvasItems.length === 0 || isStreaming}
-        className={`flex items-center gap-1 rounded-card px-3 py-1 text-caption font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+        className={`flex items-center gap-1.5 rounded-control px-3 py-1 text-xs font-medium transition-colors ${
           canvasItems.length > 0 && !isStreaming
-            ? 'accent-fill hover:scale-105 active:scale-95'
-            : 'bg-bg-elevated text-text-muted cursor-not-allowed'
+            ? 'btn-liquid'
+            : 'cursor-not-allowed bg-bg-surface-soft text-text-muted'
         }`}
         title="发送给 Agent 开发"
       >
-        <Send size={11} />
+        <Send size={11.5} />
         发送
       </button>
     </div>

@@ -104,8 +104,18 @@ export class DesktopBus {
         return this.availableApps()
       case 'key':
         return this.runCmd(CMD.key(this.require(params, 'keys')))
+      case 'key.down':
+        return this.runCmd(CMD.keyDown(this.require(params, 'keys')))
+      case 'key.up':
+        return this.runCmd(CMD.keyUp(this.require(params, 'keys')))
       case 'type':
         return this.runCmd(CMD.type(this.require(params, 'text')))
+      case 'paste': {
+        const text = this.require(params, 'text')
+        await this.runCmd(CMD.clipboardWrite(), text)
+        await this.runCmd(CMD.key('ctrl+v'))
+        return { done: true, length: text.length }
+      }
       case 'active': {
         // xdotool getactivewindow 输出**十进制**，而 wmctrl 输出十六进制（0x…）
         // → 必须先归一化为十六进制再比对，否则永远匹配不到（历史 bug）
@@ -128,6 +138,13 @@ export class DesktopBus {
         const btn = mouseButtonCode(String(params.button ?? 'left'))
         return this.runCmd(CMD.mouseClick(this.coord(params.x), this.coord(params.y), btn))
       }
+      case 'mouse.double_click':
+        return this.runCmd(CMD.mouseDoubleClick(this.coord(params.x), this.coord(params.y)))
+      case 'mouse.drag':
+        return this.runCmd(CMD.mouseDrag(
+          this.coord(params.x), this.coord(params.y),
+          this.coord(params.x2), this.coord(params.y2),
+        ))
       case 'mouse.scroll': {
         const dir = String(params.direction ?? 'down')
         const amount = Math.max(1, Math.min(10, Number(params.amount ?? 3)))

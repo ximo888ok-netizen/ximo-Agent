@@ -2,10 +2,11 @@ import { ipcMain, BrowserWindow } from 'electron'
 import { transcribeLocal, releaseTranscriber } from './stt-local'
 import { synthesize, listVoices } from './edge-tts'
 
-/** 向主窗口发送事件 */
+/** 向所有存活渲染窗口广播语音事件（避免多窗口/Overlay 存在时 windows[0] 命中非主窗口） */
 function sendToRenderer(channel: string, data: unknown): void {
-  const windows = BrowserWindow.getAllWindows()
-  if (windows.length > 0) windows[0].webContents.send(channel, data)
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, data)
+  }
 }
 
 /** 注册语音 IPC handlers */

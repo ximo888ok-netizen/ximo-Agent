@@ -81,34 +81,36 @@ export function ContextRightPanel({ hasConversation: _hasConversation }: { hasCo
   }
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-border-subtle glass">
-      {/* 顶栏：「+ 新建」+ 已打开面板的 tab 条（只有一个面板时不显示 tab 条） */}
-      <div className="flex items-center gap-1 border-b border-border-subtle px-1.5 py-1.5 shrink-0">
+    <aside className="flex h-full w-full flex-col">
+      {/* 顶栏：「+ 新建」+ 已打开面板的 tab 条（与主画布顶栏同高 h-11 对齐） */}
+      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-bg-surface px-2.5">
         <div className="relative shrink-0">
           <button
+            type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className={`icon-btn rounded-control p-1 ${menuOpen ? 'bg-bg-hover text-accent' : ''}`}
+            className={`icon-btn flex h-7 w-7 items-center justify-center rounded-control ${menuOpen ? 'bg-bg-hover text-accent' : ''}`}
             title="新建面板"
           >
-            <Plus size={13} />
+            <Plus size={14} />
           </button>
 
           {menuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-              <div className="absolute left-0 top-full z-50 mt-1 w-[248px] rounded-panel border border-border-subtle bg-bg-elevated p-1.5 shadow-glass animate-scale-in">
-                <div className="px-2 pb-1 pt-0.5 text-caption text-text-muted">从这里开始</div>
+              <div className="popover-menu absolute left-0 top-full z-50 mt-1.5 w-[256px] p-1.5 animate-fade-scale">
+                <div className="px-2.5 pb-1 pt-0.5 text-caption font-medium text-text-muted">从这里开始</div>
                 {PANEL_DEFS.map((def) => {
                   const DefIcon = def.icon
                   const alreadyOpen = tabs.includes(def.id)
                   return (
                     <button
+                      type="button"
                       key={def.id}
                       onClick={() => { handleOpenPanel(def.id); setMenuOpen(false) }}
-                      className="flex w-full items-center gap-2 rounded-card px-2 py-2 text-left transition-colors hover:bg-bg-hover active:scale-[0.97]"
+                      className="flex w-full items-center gap-2 rounded-card px-2.5 py-2 text-left transition-colors hover:bg-bg-hover"
                     >
-                      <DefIcon size={13} className="shrink-0 text-text-muted" />
-                      <span className="text-xs text-text-secondary">{def.label}</span>
+                      <DefIcon size={13.5} className="shrink-0 text-text-muted" />
+                      <span className="text-xs font-medium text-text-primary">{def.label}</span>
                       <span className="ml-auto text-caption text-text-muted">
                         {alreadyOpen ? '已打开' : def.hint}
                       </span>
@@ -121,7 +123,7 @@ export function ContextRightPanel({ hasConversation: _hasConversation }: { hasCo
         </div>
 
         {tabs.length > 1 && (
-          <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
             {tabs.map((id) => {
               const meta = TAB_META[id]
               const TabIcon = meta.icon
@@ -129,24 +131,25 @@ export function ContextRightPanel({ hasConversation: _hasConversation }: { hasCo
               return (
                 <div
                   key={id}
-                  className={`group flex shrink-0 items-center rounded-card transition-colors ${
-                    isActive ? 'bg-accent/15 text-accent' : 'text-text-muted hover:bg-bg-hover hover:text-text-secondary'
+                  className={`group flex h-7 shrink-0 items-center rounded-control transition-colors ${
+                    isActive ? 'bg-accent/12 text-accent font-medium' : 'text-text-muted hover:bg-bg-hover hover:text-text-primary'
                   }`}
                 >
-                  <button onClick={() => setActive(id)} className="flex items-center gap-1 py-1 pl-2 pr-1 text-caption">
-                    <TabIcon size={11} />
+                  <button type="button" onClick={() => setActive(id)} className="flex items-center gap-1.5 py-1 pl-2.5 pr-1.5 text-xs">
+                    <TabIcon size={12} />
                     {meta.label}
                   </button>
                   {id !== 'overview' && (
                     <button
+                      type="button"
                       onClick={() => {
                         if (id === 'desktop') toggleDesktop()
                         else closePanel(id)
                       }}
-                      className="py-1 pl-0.5 pr-1.5 opacity-0 transition-opacity group-hover:opacity-100 active:scale-[0.97]"
+                      className="py-1 pl-0.5 pr-1.5 opacity-0 transition-opacity group-hover:opacity-100"
                       title={`关闭${meta.label}`}
                     >
-                      <X size={11} />
+                      <X size={11.5} />
                     </button>
                   )}
                 </div>

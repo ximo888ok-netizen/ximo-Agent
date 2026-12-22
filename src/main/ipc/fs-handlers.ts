@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { join, resolve, normalize, dirname, basename } from 'path'
+import { fileURLToPath } from 'url'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { readdir, stat, readFile, writeFile, mkdir, unlink, rm, rename, copyFile } from 'fs/promises'
 import { tmpdir } from 'os'
@@ -160,7 +161,8 @@ export function registerFsHandlers(): void {
     if (!existsSync(oldNormalized)) {
       return { success: false, error: `源文件不存在：${oldNormalized}` }
     }
-    if (existsSync(newNormalized)) {
+    const isCaseOnlyRename = process.platform === 'win32' && oldNormalized.toLowerCase() === newNormalized.toLowerCase()
+    if (!isCaseOnlyRename && existsSync(newNormalized)) {
       return { success: false, error: `目标已存在：${newNormalized}` }
     }
     try {
@@ -213,7 +215,13 @@ export function registerFsHandlers(): void {
 
   // 设计组件库 — 读取 react-bits 组件源码
   ipcMain.handle('design:readComponent', async (_event, category: string, componentId: string) => {
-    const mainDir = dirname(new URL(import.meta.url).pathname.replace(/^\//, ''))
+    if (
+      !category || !componentId ||
+      /[\\/]|\.\./.test(category) || /[\\/]|\.\./.test(componentId)
+    ) {
+      return { success: false, error: '非法的组件标识', jsx: '', css: '' }
+    }
+    const mainDir = dirname(fileURLToPath(import.meta.url))
     const candidates = [
       join(mainDir, 'tools/Design/ui-components'),
       join(mainDir, 'ui-components'),

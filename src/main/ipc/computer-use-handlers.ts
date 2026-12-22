@@ -64,6 +64,8 @@ export function registerComputerUseHandlers(): void {
     try {
       const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
       piBridge.dispose()
+      const { computerOverlay } = await import('@main/ComputerOverlay/overlay-manager')
+      void computerOverlay.hide()
       return { success: true, running: false }
     } catch {
       return { success: true, running: false }
@@ -72,5 +74,110 @@ export function registerComputerUseHandlers(): void {
   ipcMain.handle('computer-use:status', async () => {
     const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
     return { running: piBridge.ready }
+  })
+  ipcMain.handle('computer-use:diagnose', async () => {
+    const { piBridge, WINDOWS_HELPER_PATH } = await import('@main/tools/ComputerUse/PiBridge')
+    try {
+      await piBridge.ensureReady()
+      const roots = await piBridge.command<{ roots?: Array<{ title?: string }> }>('listRoots', {}, 8_000)
+      const titles = (roots?.roots ?? []).map((r) => String(r?.title || '')).filter(Boolean)
+      return {
+        running: true,
+        helperPath: WINDOWS_HELPER_PATH,
+        windowCount: titles.length,
+        sampleWindows: titles.slice(0, 6),
+      }
+    } catch (e) {
+      return {
+        running: false,
+        helperPath: WINDOWS_HELPER_PATH,
+        windowCount: 0,
+        sampleWindows: [],
+        error: (e as Error).message,
+      }
+    }
+  })
+  ipcMain.handle('computer-use:emergency-stop', async () => {
+    try {
+      const { sessionControllers, getDefaultController, setDefaultController } = await import('./chat-stream-handlers')
+      for (const ctrl of sessionControllers.values()) ctrl.abort()
+      sessionControllers.clear()
+      const defCtrl = getDefaultController()
+      if (defCtrl) {
+        defCtrl.abort()
+        setDefaultController(null)
+      }
+      const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
+      piBridge.dispose()
+      const { computerOverlay } = await import('@main/ComputerOverlay/overlay-manager')
+      void computerOverlay.hide()
+      return { success: true, running: false }
+    } catch {
+      return { success: true, running: false }
+    }
+  })
+  ipcMain.handle('computer-use:preview-overlay', async () => {
+    const { computerOverlay } = await import('@main/ComputerOverlay/overlay-manager')
+    return computerOverlay.previewDemo()
+  })
+
+  // ---------- 电脑历史记录（屏幕活动时间线与权限管理） ----------
+  ipcMain.handle('computer-history:getState', async () => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.getState()
+  })
+  ipcMain.handle('computer-history:updateConfig', async (_event, patch: Record<string, unknown>) => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.updateConfig(patch)
+  })
+  ipcMain.handle('computer-history:togglePause', async () => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.togglePause()
+  })
+  ipcMain.handle('computer-history:captureNow', async () => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.captureOnce(true)
+  })
+  ipcMain.handle('computer-history:clear', async (_event, range: '1h' | 'today' | 'all') => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.clearHistory(range)
+  })
+  ipcMain.handle('computer-history:deleteEntry', async (_event, id: string) => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.deleteEntry(id)
+  })
+  ipcMain.handle('computer-history:buildAskPrompt', async (_event, entryId?: string) => {
+    const { computerHistoryStore } = await import('@main/ComputerHistory/history-store')
+    return computerHistoryStore.buildAskPrompt(entryId)
+  })
+
+  // ---------- Windows 独立应用隔离舱（不抢屏后台截取与操作） ----------
+  ipcMain.handle('app-isolation:listWindows', async () => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.listWindows()
+  })
+  ipcMain.handle('app-isolation:getSessions', async () => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.getSessions()
+  })
+  ipcMain.handle('app-isolation:attach', async (_event, query: string, mode?: 'background-zorder' | 'offscreen-park') => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.attach(query, mode ?? 'background-zorder')
+  })
+  ipcMain.handle('app-isolation:launch', async (_event, executable: string, args?: string[], mode?: 'background-zorder' | 'offscreen-park') => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.launchIsolated(executable, args ?? [], mode ?? 'background-zorder')
+  })
+  ipcMain.handle('app-isolation:capture', async (_event, target?: string) => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.capture(target)
+  })
+  ipcMain.handle('app-isolation:release', async (_event, target?: string) => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.release(target)
+  })
+  ipcMain.handle('app-isolation:releaseAll', async () => {
+    const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+    return appIsolationManager.releaseAll()
   })
 }

@@ -20,7 +20,8 @@ import { DesktopBus } from './desktop/bus'
 import { ScreenCapture } from './desktop/screen'
 import { HostConfig, loadConfig, tasksDir, workspaceDir, dataDir, ensureToken, ensureWorkspaceSubvolume } from './config'
 import { sandboxStatus, prepareTaskSandbox } from './sandbox'
-import type { HostTaskRecord, RunnerEvent } from '../shared/types/cockpit'
+import { TaskScheduler } from './scheduler'
+import type { DesktopAction, HostTaskRecord, RunnerEvent } from '../shared/types/cockpit'
 
 /** 任务记录 — 与驾驶舱共享的类型（REST /api/tasks 与 WS 增量描述同一实体） */
 export type TaskRecord = HostTaskRecord
@@ -177,13 +178,12 @@ export function createHostServer(opts?: {
     return { rec, controller }
   }
 
-  // ---------- 阶段 D2：worker 子进程执行 + 并发调度 ----------
-  // 每任务 fork 一个子进程：chdir/写白名单随进程隔离，任务可并发。
-  // worker.cjs 缺席（vitest/ESM 环境）时回退进程内执行（行为与 D2 之前一致）。
+  // ---------- 双轨并发调度（非 GUI 4 路并行 + GUI 显示互斥锁） ----------
+  // 每任务 fork 一个子进程：chdir/写白名单/UID 随进程隔离；
+  // worker.cjs 缺席（vitest/ESM 环境）时回退进程内执行。
   const workerPath = join(__dirname, 'worker.cjs')
   const workerAvailable = existsSync(workerPath)
-  const pending: (() => void)[] = []
-  let running = 0
+  const scheduler = new TaskScheduler(Math.max(1, config.maxConcurrentTasks))
 
   function runViaWorker(
     id: string,
@@ -203,14 +203,16 @@ export function createHostServer(opts?: {
       const finish = (out: { status: 'completed' | 'failed' | 'cancelled'; result: string; error?: string }): void => {
         if (settled) return
         settled = true
-        running--
-        const next = pending.shift()
-        if (next) next()
         resolvePromise(out)
+      }
+      const safeSend = (msg: Record<string, unknown>): void => {
+        if (!settled && child.connected) {
+          try { child.send(msg) } catch { /* worker 已退出时忽略 IPC 关闭异常 */ }
+        }
       }
       const onAbort = (): void => {
         if (settled) return
-        child.send({ t: 'cancel' })
+        safeSend({ t: 'cancel' })
         // 宽限 10s 后强杀（worker 内 abort 级联未退出时兜底）
         setTimeout(() => { if (!settled) child.kill('SIGKILL') }, 10_000).unref()
       }
@@ -220,12 +222,14 @@ export function createHostServer(opts?: {
         if (m?.t === 'event' && m.event) onEvent(m.event)
         else if (m?.t === 'approval' && m.reqId) {
           void requestApproval(id, m.tool ?? '', m.summary ?? '').then((allow) =>
-            child.send({ t: 'approval-resp', reqId: m.reqId, allow }),
+            safeSend({ t: 'approval-resp', reqId: m.reqId, allow }),
           )
         } else if (m?.t === 'desktop' && m.reqId) {
-          void desktopBus.dispatch((m as unknown as { action: import('../shared/types/cockpit').DesktopAction }).action, (m as unknown as { params?: Record<string, unknown> }).params ?? {})
-            .then((data) => child.send({ t: 'desktop-reply', reqId: m.reqId, ok: true, data }))
-            .catch((e: unknown) => child.send({ t: 'desktop-reply', reqId: m.reqId, ok: false, error: (e as Error).message.slice(0, 300) }))
+          const action = (m as unknown as { action: DesktopAction }).action
+          const params = (m as unknown as { params?: Record<string, unknown> }).params ?? {}
+          void scheduler.runDesktopAction(id, action, () => desktopBus.dispatch(action, params), signal)
+            .then((data) => safeSend({ t: 'desktop-reply', reqId: m.reqId, ok: true, data }))
+            .catch((e: unknown) => safeSend({ t: 'desktop-reply', reqId: m.reqId, ok: false, error: (e as Error).message.slice(0, 300) }))
         } else if (m?.t === 'result' && m.output) {
           signal.removeEventListener('abort', onAbort)
           child.kill('SIGTERM')
@@ -239,29 +243,21 @@ export function createHostServer(opts?: {
     })
   }
 
-/** 任务审计边界（阶段 D5）— best-effort 调 ximo-os-audit（镜像内有；宿主开发态静默跳过） */
-function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: string): void {
-  const script = process.env.XIMO_AUDIT_SCRIPT || '/usr/local/sbin/ximo-os-audit.sh'
-  if (!existsSync(script)) return
-  execFile(script, workspace ? [action, taskId, workspace] : [action, taskId], { timeout: 10_000 }, () => { /* best-effort */ })
-}
-
-  function scheduleOrRun(exec: () => void): void {
-    if (running < config.maxConcurrentTasks) {
-      running++
-      exec()
-    } else {
-      pending.push(() => { running++; exec() })
-    }
+  /** 任务审计边界（阶段 D5）— best-effort 调 ximo-os-audit（镜像内有；宿主开发态静默跳过） */
+  function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: string): void {
+    const script = process.env.XIMO_AUDIT_SCRIPT || '/usr/local/sbin/ximo-os-audit.sh'
+    if (!existsSync(script)) return
+    execFile(script, workspace ? [action, taskId, workspace] : [action, taskId], { timeout: 10_000 }, () => { /* best-effort */ })
   }
 
-  /** 实际执行 — 并发上限内调度（每任务 worker 子进程；无 worker 时进程内执行） */
-  function dispatchTask(id: string, task: string, mode: string | undefined): void {
+  /** 实际执行 — 双轨并发调度（非 GUI 并行 + GUI 显示互斥） */
+  function dispatchTask(id: string, task: string, mode: string | undefined, requiresGui = false): void {
     const entry = tasks.get(id)
     if (!entry) return
     const { rec, controller } = entry
 
     const finish = (out: { status: 'completed' | 'failed' | 'cancelled'; result: string; error?: string }): void => {
+      scheduler.releaseTask(id)
       auditBoundary('stop', id)
       rec.status = out.status
       rec.result = out.result
@@ -271,7 +267,7 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
       broadcast({ t: 'task.done', id, status: out.status, result: out.result, error: out.error })
     }
 
-    scheduleOrRun(() => {
+    scheduler.enqueue(id, requiresGui, () => {
       if (controller.signal.aborted) {
         finish({ status: 'cancelled', result: '' })
         return
@@ -279,7 +275,9 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
       rec.status = 'running'
       persist(rec)
       broadcast({ t: 'task.status', id, stage: 'running' })
-      ensureWorkspaceSubvolume(id) // btrfs 上使工作区可被原生快照（非 btrfs 静默跳过）
+      /** 执行前自动快照，供事后一键时间旅行回滚 */
+      ensureWorkspaceSubvolume(id)
+      void snapshotDir(workspaceDir(id), join(dataDir(), 'snapshots', id, 'pre_task')).catch(() => {})
       auditBoundary('start', id, workspaceDir(id))
 
       let seq = 0
@@ -307,7 +305,10 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
         return
       }
 
-      // 进程内回退（vitest/ESM：worker.cjs 不存在）
+      // 进程内回退（vitest/ESM：worker.cjs 不存在）— 同样经 DisplayLock 互斥桌面变更
+      const lockedBus = Object.create(desktopBus) as DesktopBus
+      lockedBus.dispatch = (action: DesktopAction, params?: Record<string, unknown>) =>
+        scheduler.runDesktopAction(id, action, () => desktopBus.dispatch(action, params), controller.signal)
       void runTask({
         id, task,
         mode: mode || config.mode,
@@ -315,7 +316,7 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
         model: config.model,
-        desktopBus,
+        desktopBus: lockedBus,
         signal: controller.signal,
         onEvent,
         approval: (tool, summary) => requestApproval(id, tool, summary),
@@ -340,6 +341,8 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
         desktop: { enabled: desktopBus.enabled, display: config.display },
         // 沙箱模式（阶段 D5）— 运维/CI 可断言是 uid 级还是仅进程级
         sandbox: { mode: sandbox.mode, pool: sandbox.pool.length, reason: sandbox.reason },
+        // 双轨调度与显示锁实时状态
+        scheduler: scheduler.getStats(),
       })
     }
     if (req.url === '/api/tasks') {
@@ -353,6 +356,15 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
     }
     // 工作区快照运维（阶段 D5，铁门槛③）— 仅带 Bearer 的本机/运维方调用，
     // 不进 cockpit-link（驾驶舱无回滚语义）。实现：rsync 硬链接快照（空间近零成本）
+    if (req.url?.startsWith('/api/workspace/snapshots')) {
+      if (!authed) return json(401, { ok: false, error: '需要 Bearer 令牌' })
+      const url = new URL(req.url, 'http://localhost')
+      const taskId = url.searchParams.get('task') ?? ''
+      if (!/^[A-Za-z0-9_-]+$/.test(taskId)) return json(400, { ok: false, error: 'task 参数非法' })
+      const snaps = join(dataDir(), 'snapshots', taskId)
+      const list = existsSync(snaps) ? readdirSync(snaps).sort().reverse() : []
+      return json(200, { ok: true, task: taskId, snapshots: list })
+    }
     if (req.url?.startsWith('/api/workspace/snapshot') || req.url?.startsWith('/api/workspace/rollback')) {
       if (!authed) return json(401, { ok: false, error: '需要 Bearer 令牌' })
       const url = new URL(req.url, 'http://localhost')
@@ -388,19 +400,26 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
         res.end('需要 Bearer 令牌')
         return
       }
+      const ac = new AbortController()
+      req.on('close', () => ac.abort())
       try {
         await screen.ensureStream()
-        const upstream = await fetch(screen.upstreamUrl)
+        const upstream = await fetch(screen.upstreamUrl, { signal: ac.signal })
+        if (!upstream.body) throw new Error('上游画面流响应为空')
         // ffmpeg 恒发 application/octet-stream — Chromium <img> 只认 multipart 才逐帧渲染
         res.writeHead(200, {
           'Content-Type': 'multipart/x-mixed-replace; boundary=ffmpeg',
           'Cache-Control': 'no-store',
         })
         const { Readable } = await import('stream')
-        Readable.fromWeb(upstream.body as import('stream/web').ReadableStream).pipe(res)
+        const nodeStream = Readable.fromWeb(upstream.body as import('stream/web').ReadableStream)
+        nodeStream.on('error', () => { if (!res.writableEnded) res.end() })
+        nodeStream.pipe(res)
       } catch (e) {
-        res.writeHead(503, { 'Content-Type': 'text/plain' })
-        res.end(`画面流未就绪: ${(e as Error).message.slice(0, 200)}`)
+        if (!res.headersSent) {
+          res.writeHead(503, { 'Content-Type': 'text/plain' })
+          res.end(`画面流未就绪: ${(e as Error).message.slice(0, 200)}`)
+        }
       }
       return
     }
@@ -438,16 +457,26 @@ function auditBoundary(action: 'start' | 'stop', taskId: string, workspace?: str
           const id = msg.id || `task_${Date.now()}_${randomBytes(3).toString('hex')}`
           register(id, msg.task, msg.mode)
           broadcast({ t: 'task.accepted', id })
-          dispatchTask(id, msg.task, msg.mode)
+          dispatchTask(id, msg.task, msg.mode, Boolean(msg.requiresGui))
         } else if (msg.t === 'task.cancel') {
-          tasks.get(msg.id)?.controller.abort()
+          const entry = tasks.get(msg.id)
+          if (entry) {
+            entry.controller.abort()
+            if (entry.rec.status === 'queued') {
+              scheduler.releaseTask(msg.id)
+              entry.rec.status = 'cancelled'
+              entry.rec.finishedAt = Date.now()
+              persist(entry.rec)
+              broadcast({ t: 'task.done', id: msg.id, status: 'cancelled', result: '' })
+            }
+          }
         } else if (msg.t === 'approval.respond') {
           pendingApprovals.get(msg.reqId)?.resolve(msg.allow)
         } else if (msg.t === 'desktop.request') {
           // desktop-bus — 应答与事件均走本连接/广播（阶段 2）
           void desktopBus.dispatch(msg.action, msg.params ?? {})
-            .then((data) => ws.send(JSON.stringify({ t: 'desktop.reply', reqId: msg.reqId, ok: true, data })))
-            .catch((e: unknown) => ws.send(JSON.stringify({ t: 'desktop.reply', reqId: msg.reqId, ok: false, error: (e as Error).message.slice(0, 300) })))
+            .then((data) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'desktop.reply', reqId: msg.reqId, ok: true, data })) })
+            .catch((e: unknown) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'desktop.reply', reqId: msg.reqId, ok: false, error: (e as Error).message.slice(0, 300) })) })
         }
       })
       ws.on('close', () => conns.delete(ws))

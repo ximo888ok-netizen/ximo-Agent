@@ -16,14 +16,30 @@ export const STREAMING_RESET: Partial<StoreState> = {
   streamingCacheHitTokens: null,
   streamingCacheMissTokens: null,
   streamingPromptTokens: null,
+  streamingCompletionTokens: null,
   streamingContextTokens: null,
+  streamingTokensPerSec: null,
+  streamingFirstTokenMs: null,
+  streamingUsageEstimated: false,
   streamingToolCalls: [],
+  streamingPersistentState: null,
+}
+
+export interface ConvTokenPatch {
+  total: number
+  prompt: number
+  completion?: number
+  cacheHit: number
+  cacheMiss?: number
+  tokensPerSec?: number
+  firstTokenMs?: number
+  estimated?: boolean
 }
 
 /** 构造「持久化 assistant 消息 + 重置流式状态」的 state patch */
 export function buildPersistPatch(
   s: StoreState, conversationId: string, msgPatch: Partial<ChatMessage>,
-  convTokens: { total: number; prompt: number; cacheHit: number; cacheMiss?: number } | null,
+  convTokens: ConvTokenPatch | null,
   error?: string, contextTokens?: number,
 ): Partial<StoreState> {
   const assistantId = s.streamingAssistantId
@@ -36,8 +52,12 @@ export function buildPersistPatch(
             ...(convTokens ? {
               totalTokens: (c.totalTokens ?? 0) + convTokens.total,
               promptTokens: (c.promptTokens ?? 0) + convTokens.prompt,
+              completionTokens: (c.completionTokens ?? 0) + (convTokens.completion ?? 0),
               cacheHitTokens: (c.cacheHitTokens ?? 0) + convTokens.cacheHit,
               cacheMissTokens: (c.cacheMissTokens ?? 0) + (convTokens.cacheMiss ?? 0),
+              ...(convTokens.tokensPerSec && convTokens.tokensPerSec > 0 ? { lastTokensPerSec: convTokens.tokensPerSec } : {}),
+              ...(convTokens.firstTokenMs !== undefined ? { lastFirstTokenMs: convTokens.firstTokenMs } : {}),
+              usageEstimated: Boolean(convTokens.estimated),
             } : {}),
             ...(contextTokens !== undefined ? { contextTokens } : {}),
             updatedAt: Date.now(),
@@ -52,7 +72,7 @@ export function buildPersistPatch(
 /** 统一持久化助手消息：更新 state + 触发磁盘写入 */
 export function persistAssistantMessage(
   get: () => StoreState, set: SetState, conversationId: string, msgPatch: Partial<ChatMessage>,
-  convTokens: { total: number; prompt: number; cacheHit: number; cacheMiss?: number } | null,
+  convTokens: ConvTokenPatch | null,
   error?: string, contextTokens?: number,
 ): void {
   set((s) => buildPersistPatch(s, conversationId, msgPatch, convTokens, error, contextTokens))

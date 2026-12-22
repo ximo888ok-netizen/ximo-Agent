@@ -164,10 +164,10 @@ export function VoiceDiscussionSection({ local, update }: VoiceDiscussionSection
             <button
               key={opt.value}
               onClick={() => update({ voiceDiscussionStyle: opt.value })}
-              className={`flex items-start gap-2 rounded-card border p-3 text-left transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+              className={`flex items-start gap-2 rounded-card border p-3 text-left transition-colors ${
                 style === opt.value
-                  ? 'border-accent bg-accent/10'
-                  : 'border-border bg-bg-elevated hover:border-border-hover'
+                  ? 'border-accent/45 bg-accent/10'
+                  : 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
               }`}
             >
               <div className={`mt-0.5 ${style === opt.value ? 'text-accent' : 'text-text-muted'}`}>{opt.icon}</div>
@@ -333,7 +333,7 @@ export function VoiceDiscussionSection({ local, update }: VoiceDiscussionSection
             <textarea
               value={customCss}
               onChange={(e) => update({ voiceDiscussionCustomCss: e.target.value })}
-              placeholder="/* 例如：.voice-panel { box-shadow: 0 0 50px rgba(99,102,241,0.5); } */"
+              placeholder="/* 例如：.voice-panel { border-color: var(--theme-color); } */"
               rows={4}
               className="w-full rounded-card border border-border bg-bg-base px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted focus:border-accent focus-ring resize-y"
             />

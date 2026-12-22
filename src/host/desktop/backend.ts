@@ -159,6 +159,8 @@ export const CMD = {
   moveResize: (id: string, x: number, y: number, w: number, h: number): { cmd: string; args: string[] } =>
     ({ cmd: 'wmctrl', args: ['-i', '-r', id, '-e', `0,${x},${y},${w},${h}`] }),
   key: (keys: string): { cmd: string; args: string[] } => ({ cmd: 'xdotool', args: ['key', '--clearmodifiers', keys] }),
+  keyDown: (keys: string): { cmd: string; args: string[] } => ({ cmd: 'xdotool', args: ['keydown', keys] }),
+  keyUp: (keys: string): { cmd: string; args: string[] } => ({ cmd: 'xdotool', args: ['keyup', keys] }),
   /** 文本作为单个 execFile 参数 — 天然免疫空格/引号注入 */
   type: (text: string): { cmd: string; args: string[] } => ({ cmd: 'xdotool', args: ['type', '--delay', '15', '--', text] }),
   activeId: (): { cmd: string; args: string[] } => ({ cmd: 'xdotool', args: ['getactivewindow'] }),
@@ -167,6 +169,10 @@ export const CMD = {
   /** button: 1=左 2=中 3=右（xdotool 编码） */
   mouseClick: (x: number, y: number, button: number): { cmd: string; args: string[] } =>
     ({ cmd: 'xdotool', args: ['mousemove', String(x), String(y), 'click', String(button)] }),
+  mouseDoubleClick: (x: number, y: number): { cmd: string; args: string[] } =>
+    ({ cmd: 'xdotool', args: ['mousemove', String(x), String(y), 'click', '--repeat', '2', '1'] }),
+  mouseDrag: (x1: number, y1: number, x2: number, y2: number): { cmd: string; args: string[] } =>
+    ({ cmd: 'xdotool', args: ['mousemove', String(x1), String(y1), 'mousedown', '1', 'mousemove', '--sync', String(x2), String(y2), 'mouseup', '1'] }),
   /** 滚轮键位：4=上 5=下 6=左 7=右 */
   mouseScroll: (x: number, y: number, amount: number, button: number): { cmd: string; args: string[] } =>
     ({ cmd: 'xdotool', args: ['mousemove', String(x), String(y), 'click', '--repeat', String(amount), String(button)] }),

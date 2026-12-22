@@ -105,4 +105,32 @@ export function registerHostHandlers(): void {
       return { ok: false, error: (e as Error).message }
     }
   })
+
+  // ---------- btrfs / 工作区时间旅行快照与一键回滚 ----------
+  ipcMain.handle('host:listSnapshots', async (_event, taskId: string): Promise<{ ok: boolean; snapshots?: string[]; error?: string }> => {
+    const cfg = await resolveConfig()
+    if (!cfg.url || !cfg.token) return { ok: false, error: '未配置主机' }
+    try {
+      const res = await fetch(`${restUrl(cfg.url, '')}/api/workspace/snapshots?task=${encodeURIComponent(taskId)}`, {
+        headers: { Authorization: `Bearer ${cfg.token}` },
+      })
+      return (await res.json()) as { ok: boolean; snapshots?: string[]; error?: string }
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
+  })
+
+  ipcMain.handle('host:rollbackSnapshot', async (_event, taskId: string, snapId = 'pre_task'): Promise<{ ok: boolean; rolledBack?: string; snap?: string; error?: string }> => {
+    const cfg = await resolveConfig()
+    if (!cfg.url || !cfg.token) return { ok: false, error: '未配置主机' }
+    try {
+      const res = await fetch(
+        `${restUrl(cfg.url, '')}/api/workspace/rollback?task=${encodeURIComponent(taskId)}&snap=${encodeURIComponent(snapId)}`,
+        { headers: { Authorization: `Bearer ${cfg.token}` } },
+      )
+      return (await res.json()) as { ok: boolean; rolledBack?: string; snap?: string; error?: string }
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
+  })
 }

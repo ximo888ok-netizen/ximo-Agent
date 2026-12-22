@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { resolve, normalize, dirname } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
+import { checkWriteAccess } from '@main/security-guard'
 
 /**
  * MoveFileTool — 移动或重命名文件
@@ -47,6 +48,16 @@ export class MoveFileTool implements Tool {
     const src = normalize(resolve(sourcePath))
     const dst = normalize(resolve(destinationPath))
 
+    // 写入保护 — 源路径与目标路径均须在允许写入目录内
+    const srcCheck = checkWriteAccess(src)
+    if (!srcCheck.allowed) {
+      return this.error(toolCall.id, srcCheck.reason || '移动被拒绝：源路径不在允许范围内')
+    }
+    const dstCheck = checkWriteAccess(dst)
+    if (!dstCheck.allowed) {
+      return this.error(toolCall.id, dstCheck.reason || '移动被拒绝：目标路径不在允许范围内')
+    }
+
     onChunk?.({ toolStatus: 'calling', toolName: 'move_file' })
 
     try {
@@ -71,8 +82,9 @@ export class MoveFileTool implements Tool {
         }
       }
 
-      // 检查目标是否已存在
-      if (existsSync(dst)) {
+      // 检查目标是否已存在（Windows 大小写重命名 Foo.ts → foo.ts 允许放行）
+      const isCaseOnlyRename = process.platform === 'win32' && src.toLowerCase() === dst.toLowerCase()
+      if (!isCaseOnlyRename && existsSync(dst)) {
         return this.error(toolCall.id, `目标文件已存在：${dst}`)
       }
 
@@ -82,12 +94,13 @@ export class MoveFileTool implements Tool {
         await mkdir(dstDir, { recursive: true })
       }
 
-      // 尝试原子重命名，失败则回退到复制+删除（跨设备）
+      // 尝试原子重命名，失败则回退到复制+删除（跨设备 EXDEV）
       try {
         await rename(src, dst)
       } catch (renameErr) {
+        const code = (renameErr as NodeJS.ErrnoException).code
         const msg = (renameErr as Error).message.toLowerCase()
-        if (msg.includes('cross-device') || msg.includes('different device') || msg.includes('not same device')) {
+        if (code === 'EXDEV' || msg.includes('cross-device') || msg.includes('different device') || msg.includes('not same device')) {
           // 跨设备：复制后删除
           await copyFile(src, dst)
           await unlink(src)

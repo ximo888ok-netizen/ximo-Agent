@@ -19,10 +19,20 @@ export function getActiveCustomProvider(settings: AppSettings | null | undefined
   return (settings.providers ?? []).find((p) => p.id === id)
 }
 
-/** 当前活跃服务商的上下文窗口（内置 DeepSeek = 1M） */
+function inferCustomContextWindow(model: string | undefined): number {
+  const m = (model ?? '').toLowerCase()
+  if (m.includes('deepseek-v4') || m.includes('deepseek-flash')) return DEEPSEEK_CONTEXT_WINDOW
+  if (m.includes('gemini-2') || m.includes('gemini-3') || m.includes('gemini-1.5')) return 1_000_000
+  if (m.includes('claude') || m.includes('gpt-5') || m.includes('gpt-4.1') || m.includes('o3') || m.includes('o4')) return 200_000
+  return DEFAULT_CUSTOM_CONTEXT_WINDOW
+}
+
+/** 当前活跃服务商的上下文窗口（内置 DeepSeek = 1M；自定义服务商优先配置值，缺省按已选模型推断） */
 export function getActiveContextWindow(settings: AppSettings | null | undefined): number {
   const p = getActiveCustomProvider(settings)
-  return p?.contextWindowTokens ?? (p ? DEFAULT_CUSTOM_CONTEXT_WINDOW : DEEPSEEK_CONTEXT_WINDOW)
+  if (!p) return DEEPSEEK_CONTEXT_WINDOW
+  const activeCustomModel = p.models?.includes(settings?.model ?? '') ? settings?.model : undefined
+  return p.contextWindowTokens ?? inferCustomContextWindow(activeCustomModel)
 }
 
 /** 当前活跃服务商是否支持 thinking/reasoning 专属参数 */

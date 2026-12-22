@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
-import { X, Monitor, CalendarClock, Bot, AlertCircle, CheckCircle2, Server } from 'lucide-react'
+import { X, Monitor, CalendarClock, Bot, AlertCircle, CheckCircle2, Server, Users } from 'lucide-react'
 import { useStore } from '@renderer/store/useStore'
-import type { AgentDefinition, AgentInstance, } from '@shared/agent-definition'
+import type { AgentDefinition, AgentInstance, AgentMode, AgentTeamRun } from '@shared/agent-definition'
 import type { AgentSchedule, ScheduleDraft } from '@shared/agent-schedule'
 import { InstancesTab } from './AgentSystemPanel/InstancesTab'
 import { SchedulesTab } from './AgentSystemPanel/SchedulesTab'
@@ -28,8 +28,10 @@ export function AgentSystemPanel(): React.ReactElement | null {
 
   const [activeTab, setActiveTab] = useState<TabId>('instances')
   const [instances, setInstances] = useState<AgentInstance[]>([])
+  const [teamRuns, setTeamRuns] = useState<AgentTeamRun[]>([])
   const [definitions, setDefinitions] = useState<AgentDefinition[]>([])
   const [schedulesLocal, setSchedulesLocal] = useState<AgentSchedule[]>([])
+  const [webhookInfo, setWebhookInfo] = useState<{ url: string; token: string; running: boolean } | null>(null)
   const [paused, setPaused] = useState(false)
   const [activityMap, setActivityMap] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
@@ -41,8 +43,12 @@ export function AgentSystemPanel(): React.ReactElement | null {
 
   const loadInstances = useCallback(async (): Promise<void> => {
     try {
-      const res = await window.api.agentSystem.listInstances()
+      const [res, teamRes] = await Promise.all([
+        window.api.agentSystem.listInstances(),
+        window.api.agentSystem.listTeamRuns(),
+      ])
       if (res.success) setInstances(res.instances)
+      if (teamRes.success) setTeamRuns(teamRes.runs)
     } catch (e) {
       setError((e as Error).message)
     }
@@ -59,10 +65,14 @@ export function AgentSystemPanel(): React.ReactElement | null {
 
   const loadSchedules = useCallback(async (): Promise<void> => {
     try {
-      const res = await window.api.schedules.list()
+      const [res, p, wh] = await Promise.all([
+        window.api.schedules.list(),
+        window.api.schedules.getPaused(),
+        window.api.agentSystem.getWebhookInfo(),
+      ])
       if (res.success) setSchedulesLocal(res.schedules)
-      const p = await window.api.schedules.getPaused()
       setPaused(p.paused)
+      setWebhookInfo(wh)
     } catch (e) {
       setError((e as Error).message)
     }
@@ -115,10 +125,54 @@ export function AgentSystemPanel(): React.ReactElement | null {
     }
   }, [loadInstances])
 
-  const handleOpenConversation = useCallback((conversationId: string): void => {
+  const handleOpenConversation = useCallback((conversationId: string, mode?: AgentMode): void => {
+    if (mode && useStore.getState().currentMode !== mode) {
+      useStore.getState().setMode(mode)
+    }
     selectConversation(conversationId)
     setShow(false)
   }, [selectConversation, setShow])
+
+  const handleApproveInstance = useCallback(async (instanceId: string, reqId: string, allow: boolean): Promise<void> => {
+    try {
+      await window.api.agentSystem.approveInstance(instanceId, reqId, allow)
+      await loadInstances()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [loadInstances])
+
+  const handleStartTeamRun = useCallback(async (draft: {
+    title: string
+    strategy: 'pipeline' | 'parallel'
+    steps: Array<{ agentId: string; task: string; outputKey?: string }>
+  }): Promise<void> => {
+    setStarting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await window.api.agentSystem.startTeamRun(draft)
+      if (res.success) {
+        setNotice(`协作编排「${draft.title}」已启动`)
+        await loadInstances()
+      } else {
+        setError(res.message ?? '协作启动失败')
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setStarting(false)
+  }, [loadInstances])
+
+  const handleRotateWebhook = useCallback(async (): Promise<void> => {
+    try {
+      const next = await window.api.agentSystem.rotateWebhookToken()
+      setWebhookInfo((prev) => ({ url: next.url, token: next.token, running: prev?.running ?? true }))
+      setNotice('Webhook Bearer Token 已轮换，旧令牌已失效')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [])
 
   const handleCreateDefinition = useCallback(async (draft: Omit<AgentDefinition, 'id'>): Promise<void> => {
     setSaving(true)
@@ -216,7 +270,7 @@ export function AgentSystemPanel(): React.ReactElement | null {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={() => setShow(false)}
     >
       <div
@@ -224,39 +278,54 @@ export function AgentSystemPanel(): React.ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="accent-tile flex h-9 w-9 items-center justify-center rounded-panel shadow-lg shadow-accent/20">
-              <Monitor size={16} className="text-white" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-bg-surface-soft text-accent">
+              <Monitor size={16} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-text-primary">Agent 系统</h2>
-              <p className="text-xs text-text-muted">
+              <h2 className="text-[15px] font-semibold text-text-primary">Agent 系统</h2>
+              <p className="mt-0.5 text-xs text-text-muted">
                 多 Agent 并行执行 · 后台实例结果写入各自会话
               </p>
             </div>
           </div>
-          <button onClick={() => setShow(false)} className="icon-btn rounded-card p-1.5">
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShow(false)
+                useStore.getState().setShowAgentPanel(true)
+              }}
+              className="btn-ghost flex h-8 items-center gap-1.5 rounded-control px-3 text-xs font-medium"
+              title="打开经典角色提示词模板库（按需启用）"
+            >
+              <Users size={12.5} />
+              <span>专家模板库</span>
+            </button>
+            <button type="button" onClick={() => setShow(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {/* 工作分摊开关 — 感知用户电脑 → 弹窗征求 → 后台分摊 */}
         <AssistToggle />
 
         {/* Tab 导航 */}
-        <div className="flex gap-1 border-b border-border-subtle px-4 pt-2.5">
+        <div className="flex gap-1 border-b border-border-subtle px-6 pt-2">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
+              type="button"
               key={id}
               onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-1.5 rounded-t-control border-b-2 px-3 py-2 text-xs transition-colors ${
+              className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-[12.5px] transition-colors ${
                 activeTab === id
-                  ? 'border-accent text-accent'
-                  : 'border-transparent text-text-muted hover:text-text-secondary'
+                  ? 'border-accent font-semibold text-accent'
+                  : 'border-transparent text-text-muted hover:text-text-primary'
               }`}
             >
-              <Icon size={13} />
+              <Icon size={13.5} />
               {label}
             </button>
           ))}
@@ -277,11 +346,14 @@ export function AgentSystemPanel(): React.ReactElement | null {
           {activeTab === 'instances' && (
             <InstancesTab
               instances={instances}
+              teamRuns={teamRuns}
               definitions={definitions}
               activityMap={activityMap}
               starting={starting}
               onStart={(agentId, task) => void handleStart(agentId, task)}
+              onStartTeam={(draft) => void handleStartTeamRun(draft)}
               onStop={(id) => void handleStop(id)}
+              onApprove={(insId, reqId, allow) => void handleApproveInstance(insId, reqId, allow)}
               onRetry={(agentId, task) => void handleStart(agentId, task)}
               onOpenConversation={handleOpenConversation}
             />
@@ -293,10 +365,12 @@ export function AgentSystemPanel(): React.ReactElement | null {
               loading={loading}
               creating={creating}
               paused={paused}
+              webhookInfo={webhookInfo}
               onTogglePause={() => void handleTogglePause()}
               onCreate={(draft) => void handleCreateSchedule(draft)}
               onDelete={(id) => void handleDeleteSchedule(id)}
               onToggle={(s) => void handleToggleSchedule(s)}
+              onRotateWebhook={() => void handleRotateWebhook()}
             />
           )}
           {activeTab === 'definitions' && (

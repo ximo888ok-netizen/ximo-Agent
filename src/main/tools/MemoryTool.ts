@@ -1,6 +1,7 @@
 import type { Tool } from './Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
 import { loadMemory, saveMemory } from '@main/store'
+import { clearLegacySyncedFacts, syncLegacyMarkdownToLake } from '@main/MemoryLake/memory-lake'
 import type { Mode } from '@shared/types'
 
 /**
@@ -73,11 +74,16 @@ export class MemoryTool implements Tool {
     if (action === 'write') {
       const content = (toolCall.arguments.content as string) ?? ''
       await saveMemory(mode, content)
+      const synced = content.trim()
+        ? await syncLegacyMarkdownToLake(mode, content)
+        : (await clearLegacySyncedFacts(mode), 0)
       const lineCount = content.trim() ? content.trim().split('\n').length : 0
       return {
         toolCallId: toolCall.id,
         toolName: 'memory_update',
-        content: `记忆已更新（${mode} 模式，${lineCount} 行）。下次对话将自动生效。`,
+        content: content.trim()
+          ? `记忆已更新（${mode} 模式，${lineCount} 行，已同步 ${synced} 条到四层记忆湖）。下次对话将自动生效。`
+          : `已清空 ${mode} 模式记忆并同步清理记忆湖旧条目。`,
         success: true,
         displayType: 'text'
       }

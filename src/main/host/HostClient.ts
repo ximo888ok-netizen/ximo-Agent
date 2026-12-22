@@ -54,6 +54,7 @@ export class HostClient {
   private tasks = new Map<string, HostTaskRecord>()
   private pendingDispatch = new Map<string, PendingDispatch>()
   private pendingDesktop = new Map<string, PendingDesktop>()
+  private eventListeners = new Set<(m: HostMsg) => void>()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private graceTimer: ReturnType<typeof setTimeout> | null = null
@@ -96,6 +97,12 @@ export class HostClient {
 
   isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN
+  }
+
+  /** 订阅主机原始事件（供 AgentSystemStore 远程实例跟踪复用），返回取消函数 */
+  onHostEvent(fn: (m: HostMsg) => void): () => void {
+    this.eventListeners.add(fn)
+    return () => { this.eventListeners.delete(fn) }
   }
 
   private setStatus(next: HostStatusInfo): void {
@@ -241,8 +248,11 @@ export class HostClient {
         break // 以原始事件形式透传给渲染层，由 UI 弹确认框
     }
 
-    // 原始事件整体透传 — 渲染层用于转录流式渲染
+    // 原始事件整体透传 — 渲染层用于转录流式渲染，主进程订阅方同步远程实例状态
     this.emit.event(msg)
+    for (const listener of this.eventListeners) {
+      try { listener(msg) } catch { /* 单订阅方异常不阻断主链路 */ }
+    }
   }
 
   private applyChunk(id: string, delta: RunnerEvent): void {
@@ -295,7 +305,7 @@ export class HostClient {
   // ------------------------------------------------------------------
 
   /** 派任务 — 等待 task.accepted / error（幂等 id 由客户端生成便于关联） */
-  dispatch(task: string, mode?: string): Promise<{ ok: boolean; id?: string; error?: string }> {
+  dispatch(task: string, mode?: string, requiresGui?: boolean): Promise<{ ok: boolean; id?: string; error?: string }> {
     if (!this.isConnected()) return Promise.resolve({ ok: false, error: '未连接到主机' })
     const id = `cabin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
     return new Promise((resolve) => {
@@ -306,7 +316,7 @@ export class HostClient {
       this.pendingDispatch.set(id, { resolve, timer })
       this.tasks.set(id, { id, task, status: 'queued', chunks: [], result: '', createdAt: Date.now() })
       this.emitTasks()
-      if (!this.send({ t: 'task.dispatch', id, task, mode })) {
+      if (!this.send({ t: 'task.dispatch', id, task, mode, ...(requiresGui !== undefined ? { requiresGui } : {}) })) {
         this.settleDispatch(id, { ok: false, error: '发送失败' })
       }
     })

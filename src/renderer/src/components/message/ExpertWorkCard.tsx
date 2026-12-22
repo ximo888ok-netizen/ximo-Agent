@@ -61,7 +61,7 @@ export function ExpertWorkCard({ events }: { events: SubAgentEvent[] }): React.R
 
   return (
     <div className={`my-2 overflow-hidden rounded-panel border transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-base ${
-      working ? 'border-accent/30 bg-accent/5 shadow-glow' : 'border-border-subtle bg-bg-surface-soft'
+      working ? 'border-accent/30 bg-accent/5' : 'border-border-subtle bg-bg-surface-soft'
     }`}>
       {/* 头部：专家身份 + 状态 */}
       <button

@@ -68,14 +68,30 @@ export interface StoreState {
   streamingCacheHitTokens: number | null
   /** D1 流式期间累积缓存未命中 token — 不随压缩重置 */
   streamingCacheMissTokens: number | null
-  /** 流式期间累积 prompt token */
+  /** 流式期间累积 prompt（输入）token */
   streamingPromptTokens: number | null
-  /** 流式期间上下文占用 — 最近一轮 API 调用的 promptTokens */
+  /** 流式期间累积 completion（输出）token */
+  streamingCompletionTokens: number | null
+  /** 流式期间上下文占用 — 最近一轮 API 调用的 prompt+completion */
   streamingContextTokens: number | null
+  /** 流式实时生成速率（tok/s） */
+  streamingTokensPerSec: number | null
+  /** 流式首字延迟（TTFT, ms） */
+  streamingFirstTokenMs: number | null
+  /** 流式用量是否为本地估算兜底 */
+  streamingUsageEstimated: boolean
   /** 当前正在执行的工具调用列表 */
   streamingToolCalls: StreamingToolCall[]
   /** 流式回复中 assistant 占位消息的 ID（预插入 conversations，流式期间原地更新） */
   streamingAssistantId: string | null
+  /** 持续模式（Codex Persistent）实时运行状态（驱动输入框上方「∞ 处理中 X秒」悬浮胶囊） */
+  streamingPersistentState: {
+    phase: 'working' | 'verifying' | 'continuing' | 'resting'
+    pass: number
+    maxPasses: number
+    startedAt: number
+    label?: string
+  } | null
   showSettings: boolean
   error: string | null
 
@@ -102,6 +118,10 @@ export interface StoreState {
   showSkillPanel: boolean
   /** Agent 系统面板（桌面应用能力库 / 场景库）是否显示 */
   showAgentSystemPanel: boolean
+  /** 电脑历史记录与电脑操控统一中心是否显示 */
+  showComputerCenter: boolean
+  /** 电脑中心当前子视图 */
+  computerCenterTab: 'history' | 'control'
   /** 已激活的专家 ID 列表 */
   activeExperts: string[]
 
@@ -261,6 +281,9 @@ export interface StoreState {
 
   // ---- Token 统计 ----
   setShowTokenStats: (show: boolean) => void
+  setShowComputerCenter: (show: boolean) => void
+  setComputerCenterTab: (tab: 'history' | 'control') => void
+  openComputerCenter: (tab?: 'history' | 'control') => void
 
   // ---- 虚拟桌面 ----
 toggleDesktop: () => void

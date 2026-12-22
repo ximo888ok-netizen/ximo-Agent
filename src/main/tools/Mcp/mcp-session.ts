@@ -5,6 +5,13 @@
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext, ToolParamProperty } from '@shared/types'
 import type { Tool } from '@main/tools/Tool'
 import { McpClient } from './McpClient'
+import {
+  MCP_PROGRESSIVE_THRESHOLD,
+  McpDiscoverTool,
+  extractMcpSkills,
+  formatMcpContextPrompt,
+  type McpSkillSummary,
+} from './progressive-discovery'
 
 /** MCP 工具 schema（来自 tools/list 响应） */
 export interface McpToolSchema {
@@ -83,6 +90,8 @@ export class McpToolAdapter implements Tool {
 export class McpSession {
   private clients: McpClient[] = []
   private tools: McpToolAdapter[] = []
+  private skills: McpSkillSummary[] = []
+  private discoverTool: McpDiscoverTool | null = null
   private serverNames: string[] = []
   private requestTimeoutMs: number
 
@@ -90,12 +99,13 @@ export class McpSession {
     this.requestTimeoutMs = requestTimeoutMs ?? 30000
   }
 
-  /** 连接所有启用的 MCP 服务器并收集工具 */
-  async connectAll(): Promise<{ toolCount: number; errors: string[] }> {
+  /** 连接所有启用的 MCP 服务器并收集工具与 Skills over MCP */
+  async connectAll(): Promise<{ toolCount: number; skillCount: number; errors: string[] }> {
     const { loadMcpServers } = await import('@main/McpStore')
     const servers = await loadMcpServers()
     const enabled = servers.filter(s => s.enabled)
     const errors: string[] = []
+    this.skills = []
 
     for (const server of enabled) {
       try {
@@ -103,8 +113,10 @@ export class McpSession {
         await client.connect()
         const toolSchemas = await client.listTools()
         const adapters = toolSchemas.map(schema => new McpToolAdapter(client, schema))
+        const serverSkills = await extractMcpSkills(client, server.name)
         this.clients.push(client)
         this.tools.push(...adapters)
+        this.skills.push(...serverSkills)
         this.serverNames.push(server.name)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
@@ -113,15 +125,37 @@ export class McpSession {
       }
     }
 
-    return { toolCount: this.tools.length, errors }
+    // 超过阈值时启用渐进式按需发现，避免数百个工具 Schema 挤占上下文
+    this.discoverTool =
+      this.tools.length > MCP_PROGRESSIVE_THRESHOLD
+        ? new McpDiscoverTool(this.tools.map((t) => t.definition))
+        : null
+
+    return { toolCount: this.tools.length, skillCount: this.skills.length, errors }
   }
 
+  /** 返回全量 MCP 工具定义（供测试或显式查询） */
   getToolDefinitions(): ToolDefinition[] { return this.tools.map(t => t.definition) }
+
+  /** 返回首轮暴露给模型的工具定义（≤12 全量直出；>12 走 mcp_discover 渐进加载） */
+  getActiveToolDefinitions(): ToolDefinition[] {
+    return this.discoverTool ? [this.discoverTool.definition] : this.getToolDefinitions()
+  }
+
+  getDiscoverTool(): McpDiscoverTool | null { return this.discoverTool }
   getTools(): McpToolAdapter[] { return this.tools }
+  getMcpSkills(): McpSkillSummary[] { return this.skills }
+
+  /** 生成可注入系统提示词的 Skills over MCP + 渐进式工具引导文本 */
+  getMcpContextPrompt(): string {
+    return formatMcpContextPrompt(this.skills, this.discoverTool ? this.tools.length : 0)
+  }
 
   async disconnectAll(): Promise<void> {
     await Promise.allSettled(this.clients.map(c => c.disconnect()))
     this.clients = []
     this.tools = []
+    this.skills = []
+    this.discoverTool = null
   }
 }

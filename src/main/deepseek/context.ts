@@ -16,6 +16,8 @@ export const agentConfig = {
   checkpointEnabled: true,
   /** 规划轮开关 — 默认开启（保持既有行为），用户可在设置中关闭 */
   planningEnabled: true,
+  /** 按任务难度自动调节思考强度与电脑操控速度（默认开启） */
+  adaptiveReasoning: true,
   /** 当前服务商上下文窗口（tokens）— 内置 DeepSeek 为 1M，自定义服务商按配置 */
   contextWindow: 1_000_000,
   /** 当前服务商能力开关 — 缺省全开（DeepSeek 行为不变） */

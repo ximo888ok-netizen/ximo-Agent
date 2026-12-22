@@ -86,6 +86,16 @@ export class ProjectContextTool implements Tool {
     onChunk?.({ toolStatus: 'calling', toolName: 'project_context' })
 
     try {
+      let rootStat
+      try {
+        rootStat = await stat(normalized)
+      } catch {
+        return this.error(toolCall.id, `项目目录不存在或无法访问：${normalized}`)
+      }
+      if (!rootStat.isDirectory()) {
+        return this.error(toolCall.id, `路径不是目录：${normalized}`)
+      }
+
       // 收集目录树
       const tree = await this.buildTree(normalized, maxDepth, 0, signal)
 

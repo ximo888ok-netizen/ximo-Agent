@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import chroma from 'chroma-js'
 import {
   ACCENT_ON_FILL,
@@ -223,11 +223,9 @@ describe('accent — 诊断表（失败时看这里）', () => {
     }
     const total = (Object.keys(COLORS).length + Object.keys(EDGE_COLORS).length) * MODES.length
     // 诊断数据落盘成 txt，避免终端编码把表格打花
-    writeFileSync(
-      resolve(__dirname, '../../deliverables/accent-derivation-matrix.txt'),
-      toAsciiTable(rows),
-      'utf8',
-    )
+    const outPath = resolve(__dirname, '../../deliverables/accent-derivation-matrix.txt')
+    mkdirSync(dirname(outPath), { recursive: true })
+    writeFileSync(outPath, toAsciiTable(rows), 'utf8')
     expect(rows.length).toBe(total)
   })
 })

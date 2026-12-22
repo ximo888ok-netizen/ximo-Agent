@@ -81,8 +81,12 @@ export function ResizableDivider({
     <>
       <div
         onMouseDown={handleMouseDown}
-        className="group relative flex h-full w-1 shrink-0 cursor-col-resize items-center justify-center bg-border-subtle transition-colors hover:bg-accent/40"
+        className="group relative flex h-full w-2 shrink-0 cursor-col-resize items-center justify-center bg-transparent"
       >
+        <span
+          aria-hidden="true"
+          className="h-10 w-[3px] rounded-full bg-transparent transition-colors duration-fast group-hover:bg-border-hover"
+        />
         {onCollapseClick && (
           <button aria-label={collapseTitle}
             onClick={onCollapseClick}
@@ -101,7 +105,7 @@ export function ResizableDivider({
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* 宽度提示 */}
-          <div className="pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-card bg-bg-elevated px-3 py-1.5 text-xs font-mono text-text-primary shadow-xl border border-border-subtle">
+          <div className="popover-menu pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 font-mono text-xs text-text-primary">
             {Math.round(width)}px
           </div>
         </div>

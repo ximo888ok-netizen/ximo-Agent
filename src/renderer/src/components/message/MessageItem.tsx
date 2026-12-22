@@ -195,16 +195,16 @@ export const MessageItem = memo(function MessageItem({
               {content ? (
                 <MarkdownRenderer content={content} />
               ) : isStreaming && !reasoning ? (
-                <div className="flex items-center gap-1 py-2">
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-accent/60 [animation-delay:-0.3s]" />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-accent/60 [animation-delay:-0.15s]" />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-accent/60" />
+                <div className="flex items-center gap-1.5 py-2">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent/65 [animation-delay:-0.3s]" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent/65 [animation-delay:-0.15s]" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent/65" />
                 </div>
               ) : null}
             </div>
 
             {isStreaming && content && (
-              <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-full bg-accent align-middle shadow-[0_0_8px_var(--glow-color)]" />
+              <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-full bg-accent align-middle" />
             )}
           </>
         )}

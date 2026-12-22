@@ -12,52 +12,57 @@ interface SkillCardProps {
 export function SkillCard({ skill, expanded, onToggleExpand, onToggleEnabled, onDelete }: SkillCardProps): React.ReactElement {
   return (
     <div
-      className={`group rounded-card border transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+      className={`group rounded-card border transition-colors ${
         skill.enabled
-          ? 'border-border-subtle bg-bg-hover-soft'
-          : 'border-border-subtle-soft bg-bg-elevated-soft opacity-60'
+          ? 'border-border-subtle bg-bg-surface-soft hover:border-border-DEFAULT hover:bg-bg-surface'
+          : 'border-border-subtle bg-bg-surface-soft opacity-60'
       }`}
     >
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
         {/* 展开/折叠 */}
         <button
+          type="button"
           onClick={onToggleExpand}
-          className="text-text-muted hover:text-text-primary transition-colors active:scale-[0.97]"
+          className="text-text-muted transition-colors hover:text-text-primary"
         >
-          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
 
-        <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-control bg-accent/10 text-accent">
-          <FileText size={11} />
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accent/10 text-accent">
+          <FileText size={13} />
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-text-primary truncate">{skill.name}</p>
-          <p className="text-caption text-text-muted truncate">
+          <p className="truncate text-[13px] font-medium text-text-primary">{skill.name}</p>
+          <p className="truncate text-caption text-text-muted">
             {skill.description || '无描述'}
           </p>
         </div>
 
         {/* 启用/禁用 */}
-        <button aria-label={skill.enabled ? '已启用 — 点击禁用' : '已禁用 — 点击启用'}
+        <button
+          type="button"
+          aria-label={skill.enabled ? '已启用 — 点击禁用' : '已禁用 — 点击启用'}
           onClick={onToggleEnabled}
-          className={`icon-btn rounded-control p-1 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] ${
+          className={`icon-btn rounded-control p-1.5 transition-colors ${
             skill.enabled
               ? 'text-state-success hover:bg-state-success/10'
               : 'text-text-muted hover:bg-bg-hover'
           }`}
           title={skill.enabled ? '已启用 — 点击禁用' : '已禁用 — 点击启用'}
         >
-          <Power size={11} />
+          <Power size={13} />
         </button>
 
         {/* 删除 */}
-        <button aria-label="删除"
+        <button
+          type="button"
+          aria-label="删除"
           onClick={onDelete}
-          className="icon-btn rounded-control p-1 text-text-muted opacity-0 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:text-state-error group-hover:opacity-100"
+          className="icon-btn rounded-control p-1.5 text-text-muted opacity-0 transition-opacity hover:text-state-error group-hover:opacity-100"
           title="删除"
         >
-          <Trash2 size={11} />
+          <Trash2 size={13} />
         </button>
       </div>
 

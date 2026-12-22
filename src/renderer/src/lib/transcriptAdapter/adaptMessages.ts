@@ -111,6 +111,7 @@ export function adaptMessages(
             status: result ? (isErr ? 'error' : 'done') : 'done',
             output: result?.content,
             error: result?.error,
+            screenshot: result?.screenshot,
             summary: summarizeToolResult(tc.name, argsStr, result?.content),
             isShell: isShellTool(tc.name),
           } as ToolItem)
@@ -127,6 +128,8 @@ export function adaptMessages(
           streaming: false,
           reasoningComplete: true,
           model: msg.model,
+          // 流式且已走有序事件流时，推理已按分片输出，正文项绝不能再因 liveId 匹配被当作思考段重复并入过程区
+          ...(isStreamingPlaceholder && useOrdered ? { liveTextOnly: true } : {}),
         } as AssistantItem)
       } else if (isStreamingPlaceholder) {
         // 流式占位消息：content 和 reasoning 都为空，但仍需输出一个 streaming assistant item

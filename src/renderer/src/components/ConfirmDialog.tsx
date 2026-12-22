@@ -1,5 +1,6 @@
 import type React from 'react'
 import { useState } from 'react'
+import { AlertTriangle } from 'lucide-react'
 
 interface ConfirmDialogProps {
   open: boolean
@@ -26,7 +27,7 @@ export function ConfirmDialog({ open, title, message, onConfirm, onCancel, onRem
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={onCancel}
     >
       <div
@@ -34,20 +35,16 @@ export function ConfirmDialog({ open, title, message, onConfirm, onCancel, onRem
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-state-warning/10 text-state-warning shadow-inner">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-              <line x1="12" y1="9" x2="12" y2="13"/>
-              <line x1="12" y1="17" x2="12.01" y2="17"/>
-            </svg>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-card border border-state-warning/25 bg-state-warning/10 text-state-warning">
+            <AlertTriangle size={17} />
           </div>
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold text-text-primary">{title}</h3>
-            <p className="mt-1 text-xs text-text-secondary">{message}</p>
+            <p className="mt-1 text-xs leading-relaxed text-text-secondary">{message}</p>
           </div>
         </div>
 
-        <label className="mb-4 flex items-start gap-2 text-xs text-text-muted cursor-pointer">
+        <label className="mb-5 flex cursor-pointer items-start gap-2.5 rounded-card border border-border-subtle bg-bg-surface-soft px-3.5 py-2.5 text-xs text-text-secondary">
           <input
             type="checkbox"
             checked={remember}
@@ -56,7 +53,7 @@ export function ConfirmDialog({ open, title, message, onConfirm, onCancel, onRem
           />
           <span>
             不再提示
-            <span className="block text-caption text-text-quaternary">
+            <span className="mt-0.5 block text-caption text-text-muted">
               会把自动化等级切换为「完全访问」，后续所有操作都不再询问
             </span>
           </span>
@@ -64,14 +61,16 @@ export function ConfirmDialog({ open, title, message, onConfirm, onCancel, onRem
 
         <div className="flex justify-end gap-2">
           <button
+            type="button"
             onClick={onCancel}
-            className="btn-ghost rounded-panel px-4 py-2 text-xs font-medium"
+            className="btn-ghost rounded-card px-4 py-2 text-xs font-medium"
           >
             取消
           </button>
           <button
+            type="button"
             onClick={() => { if (remember) onRemember?.(); onConfirm() }}
-            className="btn-liquid rounded-panel px-4 py-2 text-xs font-medium"
+            className="btn-liquid rounded-card px-4 py-2 text-xs font-medium"
           >
             确认执行
           </button>

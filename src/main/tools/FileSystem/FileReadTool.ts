@@ -1,9 +1,23 @@
-import { readFile } from 'fs/promises'
+import { readFile, stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import { resolve, normalize } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
 import { checkSensitiveFile } from '@main/security-guard'
+
+const MAX_TEXT_READ_BYTES = 10 * 1024 * 1024
+
+/** 安全解码任意 jschardet 识别出的编码（GBK/GB2312/Big5/UTF-16/UTF-8-SIG 等），避免 Buffer.toString 抛 Unknown encoding */
+function decodeBufferSafely(buffer: Buffer, detected: string): { text: string; encoding: string } {
+  const norm = (detected || 'utf-8').trim().toLowerCase()
+  const label = norm === 'utf-8-sig' || norm === 'ascii' ? 'utf-8' : norm
+  try {
+    const text = new TextDecoder(label, { fatal: false }).decode(buffer)
+    return { text: text.replace(/^\uFEFF/, ''), encoding: label }
+  } catch {
+    return { text: buffer.toString('utf-8').replace(/^\uFEFF/, ''), encoding: 'utf-8' }
+  }
+}
 
 /**
  * FileReadTool — 读取本地文件内容
@@ -80,6 +94,14 @@ export class FileReadTool implements Tool {
       let content: string
       let displayPath = normalized
 
+      const fileStat = await stat(normalized)
+      if (fileStat.isDirectory()) {
+        return this.error(toolCall.id, `路径是目录而非文件，请改用 file_list：${normalized}`)
+      }
+      if (encoding !== 'base64' && fileStat.size > MAX_TEXT_READ_BYTES) {
+        return this.error(toolCall.id, `文件过大 (${(fileStat.size / 1024 / 1024).toFixed(1)} MB)，超过 10MB 文本读取限制`)
+      }
+
       if (encoding === 'base64') {
         const buf = await readFile(normalized)
         const sizeKB = (buf.length / 1024).toFixed(1)
@@ -98,19 +120,21 @@ export class FileReadTool implements Tool {
         }
       }
 
-      // 自动检测编码
-      let detectedEncoding = 'utf-8'
-      try {
-        const jschardet = await import('jschardet')
-        const buffer = await readFile(normalized)
-        const result = jschardet.detect(buffer)
-        detectedEncoding = result.encoding || 'utf-8'
-      } catch {
-        detectedEncoding = 'utf-8'
-      }
-
+      // 单次读取磁盘 + 自动编码检测（支持 UTF-8 / GBK / GB2312 / Big5 / UTF-16）
       const buffer = await readFile(normalized)
-      content = buffer.toString(detectedEncoding as BufferEncoding)
+      let rawEncoding = encoding === 'utf8' ? 'utf-8' : 'utf-8'
+      if (encoding === 'auto') {
+        try {
+          const jschardet = await import('jschardet')
+          const result = jschardet.detect(buffer.subarray(0, 65536))
+          rawEncoding = (result.confidence ?? 0) >= 0.6 && result.encoding ? result.encoding : 'utf-8'
+        } catch {
+          rawEncoding = 'utf-8'
+        }
+      }
+      const decoded = decodeBufferSafely(buffer, rawEncoding)
+      const detectedEncoding = decoded.encoding
+      content = decoded.text
 
       const lines = content.split('\n')
       const totalLines = lines.length

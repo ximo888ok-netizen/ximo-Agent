@@ -35,10 +35,11 @@ export const ConversationItem = memo(function ConversationItem({
   const CONTEXT_WINDOW = useStore((s) => getActiveContextWindow(s.settings))
   const ctxTokens = conv.contextTokens ?? 0
   const ctxPct = ctxTokens > 0 ? Math.min(100, (ctxTokens / CONTEXT_WINDOW) * 100) : 0
-  const ctxColor = ctxPct >= 80 ? '#ef4444'
-    : ctxPct >= 60 ? '#f97316'
-    : ctxPct >= 30 ? '#f59e0b'
-    : '#22c55e'
+  const ctxToneClass = ctxPct >= 80
+    ? 'text-state-error'
+    : ctxPct >= 50
+      ? 'text-state-warning'
+      : 'text-text-muted'
 
   const startEditing = (): void => {
     setEditTitle(conv.title)
@@ -95,50 +96,53 @@ export const ConversationItem = memo(function ConversationItem({
   }
 
   return (
-    <div className="relative">
+    <div className="relative my-0.5">
       <button
         onClick={() => onSelect(conv.id)}
         onContextMenu={(e) => {
           e.preventDefault()
           onContextMenu(contextMenuId === conv.id ? null : conv.id)
         }}
-        className={`group flex w-full items-center gap-2 rounded-panel py-2 text-left text-sm transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast ease-out-quart ${
+        className={`rail-item group flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-snug ${
           isActive
-            ? 'bg-accent/10 text-accent shadow-[inset_0_1px_0_var(--glass-highlight)] border border-accent/25'
-            : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary border border-transparent'
+            ? 'rail-item--active'
+            : 'text-text-secondary hover:text-text-primary'
         }`}
-        style={{ paddingLeft: '12px', paddingRight: '8px' }}
       >
-        <span className={`h-2 w-2 shrink-0 rounded-full transition-shadow ${
-          conv.mode === 'office' ? 'bg-blue-400' :
-          conv.mode === 'coding' ? 'bg-state-success' : 'bg-purple-400'
-        } ${isActive ? 'shadow-glow animate-pulse-dot' : ''}`} />
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full transition-colors ${
+            isActive
+              ? 'bg-accent ring-2 ring-accent/20'
+              : 'bg-transparent group-hover:bg-border-hover'
+          }`}
+        />
         <span className="truncate flex-1">{conv.title}</span>
-        {ctxTokens > 0 && (
+        {ctxPct >= 1 && (
           <span
-            className="shrink-0 h-1 w-8 rounded-full bg-border overflow-hidden inline-flex"
+            className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums group-hover:hidden ${
+              isActive ? 'bg-bg-surface ' : ''
+            }${ctxToneClass}`}
             title={`上下文占用 ${ctxPct.toFixed(1)}% (${ctxTokens.toLocaleString()} / ${CONTEXT_WINDOW.toLocaleString()})`}
           >
-            <span
-              className="h-full rounded-full transition-[width] duration-base"
-              style={{ width: `${Math.min(ctxPct, 100)}%`, backgroundColor: ctxColor }}
-            />
+            {Math.round(ctxPct)}%
           </span>
         )}
-        <button
+        <span
+          role="button"
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation()
             onContextMenu(contextMenuId === conv.id ? null : conv.id)
           }}
-          className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-text-primary shrink-0 rounded-control p-0.5 hover:bg-bg-hover transition-opacity active:scale-[0.97]"
+          className="hidden group-hover:inline-flex text-text-muted hover:text-text-primary shrink-0 rounded-control p-0.5 hover:bg-bg-hover"
         >
-          <MoreHorizontal size={13} />
-        </button>
+          <MoreHorizontal size={14} />
+        </span>
       </button>
       {/* 右键菜单 */}
       {contextMenuId === conv.id && (
         <div
-          className="glass-strong absolute left-0 top-full z-50 mt-1 w-full rounded-panel border border-border py-1 shadow-glass animate-scale-in"
+          className="popover-menu absolute left-0 top-full z-50 mt-1 w-full py-1 animate-scale-in"
           onClick={(e) => e.stopPropagation()}
         >
           <button

@@ -46,8 +46,8 @@ export function ColorMixRow({
   }
 
   const blendTargets: { value: BlendTarget; label: string; color: string }[] = [
-    { value: 'black', label: '黑色', color: '#000000' },
-    { value: 'white', label: '白色', color: '#ffffff' },
+    { value: 'black', label: '黑色', color: 'var(--text-primary)' },
+    { value: 'white', label: '白色', color: 'var(--bg-surface)' },
     { value: 'transparent', label: '透明', color: 'transparent' },
   ]
 
@@ -112,7 +112,7 @@ export function ColorMixRow({
                     style={{
                       backgroundColor: t.color,
                       backgroundImage: t.color === 'transparent'
-                        ? 'linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%)'
+                        ? 'linear-gradient(45deg, var(--border-DEFAULT) 25%, transparent 25%, transparent 75%, var(--border-DEFAULT) 75%)'
                         : undefined,
                       backgroundSize: t.color === 'transparent' ? '4px 4px' : undefined,
                     }}

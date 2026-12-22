@@ -3,9 +3,10 @@ import { errorResult } from './context'
 import type { StreamHandlers, SingleCallResult } from './types'
 import type { ProviderCapabilities } from './provider'
 import { callDeepSeekStreamOnce } from './api-stream-once'
+import type { EphemeralVisualFrame } from './api-request-builder'
 
 // re-export — 保持 index.ts 和 sub-agent.ts 的导入路径不变
-export { toApiEffort } from './api-request-builder'
+export { toApiEffort, type EphemeralVisualFrame } from './api-request-builder'
 export { testConnection } from './api-test'
 
 // ---------- 常量 ----------
@@ -34,24 +35,63 @@ export async function callDeepSeekStream(
   temperature: number,
   maxTokens: number,
   handlers: StreamHandlers,
-  caps?: ProviderCapabilities
+  caps?: ProviderCapabilities,
+  ephemeralFrame?: EphemeralVisualFrame
 ): Promise<SingleCallResult> {
-  if (!apiKey) {
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl)
+  if (!apiKey && !isLocalEndpoint) {
     return errorResult('未配置 API Key。')
   }
+
+  // 若自定义中转端点不支持原生多模态 image_url / stream_options / enable_thinking 而返回 400/422，自动降级重试一次
+  let activeFrame = ephemeralFrame
+  let fellBackFromMultimodal = false
+  let activeCaps: ProviderCapabilities | undefined = caps ? { ...caps } : undefined
+  let fellBackFromParams = false
 
   for (let attempt = 0; attempt <= MAX_STREAM_RECONNECTS; attempt++) {
     const emittedRef = { value: false }
     const result = await callDeepSeekStreamOnce(
       apiKey, baseUrl, model, messages, tools,
       thinkingMode, reasoningEffort, temperature, maxTokens,
-      handlers, emittedRef, caps
+      handlers, emittedRef, activeCaps, activeFrame
     )
 
     // 用户取消 — 不重试，直接返回
     if (result.finishReason === 'cancelled') return result
-    // 成功或非连接错误 → 直接返回
+    // 成功直接返回
     if (result.finishReason !== 'error') return result
+
+    // 瞬态视觉帧触发 400（例如非官方中转站剥离了视觉接口）→ 降级纯文本立刻重试一次
+    if (activeFrame && !fellBackFromMultimodal && !emittedRef.value && result.error?.includes('(400)')) {
+      activeFrame = undefined
+      fellBackFromMultimodal = true
+      attempt--
+      continue
+    }
+
+    // 第三方中转站不支持 DeepSeek 专属参数（enable_thinking/reasoning_effort/stream_options）返回 400/422 → 剥离后自动重试一次
+    if (
+      !fellBackFromParams &&
+      !emittedRef.value &&
+      result.error &&
+      (/\((400|422)\)/.test(result.error)) &&
+      /(stream_options|include_usage|enable_thinking|reasoning_effort|unknown|extra_forbidden|unrecognized|not supported)/i.test(result.error)
+    ) {
+      const lower = result.error.toLowerCase()
+      activeCaps = {
+        sendReasoningParams: lower.includes('stream_options') || lower.includes('include_usage')
+          ? (activeCaps?.sendReasoningParams ?? true)
+          : false,
+        sendStreamUsage: (lower.includes('stream_options') || lower.includes('include_usage'))
+          ? false
+          : (activeCaps?.sendStreamUsage ?? true),
+      }
+      fellBackFromParams = true
+      attempt--
+      continue
+    }
+
     if (!isConnResetError(result.error)) return result
 
     // 已有部分输出 → 不重放，避免重复
@@ -97,7 +137,8 @@ export async function streamChat(
 ): Promise<void> {
   const { onChunk, signal } = handlers
 
-  if (!apiKey) {
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl)
+  if (!apiKey && !isLocalEndpoint) {
     onChunk({ done: true, error: '未配置 API Key，请在设置中填写你的 API 密钥。' })
     return
   }

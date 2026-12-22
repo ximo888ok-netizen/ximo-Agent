@@ -74,6 +74,19 @@ export const CODING_DEFAULT_CONFIG: PermissionConfig = {
     // 此前未列入 → 静默回退（主机无人值守下形同虚设）
     { tool: 'skill_record' },
     { tool: 'agent_expert' },
+    { tool: 'background_agent' },
+    { tool: 'mcp_discover' },
+    // Computer Use 只读观测动作自动放行（点击/输入/batch 在默认 ask 下确认，safe/yolo 放行）
+    { tool: 'computer_use', subject: 'screenshot' },
+    { tool: 'computer_use', subject: 'observe' },
+    { tool: 'computer_use', subject: 'find_window' },
+    { tool: 'computer_use', subject: 'read_text' },
+    { tool: 'computer_use', subject: 'wait_for' },
+    { tool: 'computer_use', subject: 'wait' },
+    { tool: 'computer_use', subject: 'clipboard_read' },
+    { tool: 'computer_use', subject: 'isolated_list' },
+    { tool: 'computer_use', subject: 'isolated_capture' },
+    { tool: 'computer_use', subject: 'isolated_ui_tree' },
     // 桌面 API 总线（host desktop-bus 专用工具，主应用内不存在）— 隔离桌面上的
     // 窗口/应用/键盘操作全量放行，是阶段 2「纯 API 零截图」自动化的前提；
     // 命令执行不在该工具内（走 terminal_exec 审批）
@@ -96,6 +109,7 @@ export const CODING_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'wsl_desktop', subject: 'key_up' },
     { tool: 'wsl_desktop', subject: 'type' },
     { tool: 'wsl_desktop', subject: 'paste' },
+    { tool: 'wsl_desktop', subject: 'batch' },
     { tool: 'wsl_desktop', subject: 'clipboard_read' },
     { tool: 'wsl_desktop', subject: 'window_list' },
     { tool: 'wsl_desktop', subject: 'window_op' },
@@ -169,6 +183,19 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     // 技能录制与专家库 — 与 skill_invoke 同级（写自有数据目录/只读激活）
     { tool: 'skill_record' },
     { tool: 'agent_expert' },
+    { tool: 'background_agent' },
+    { tool: 'mcp_discover' },
+    // Computer Use 只读观测动作自动放行（点击/输入/batch 在默认 ask 下确认，safe/yolo 放行）
+    { tool: 'computer_use', subject: 'screenshot' },
+    { tool: 'computer_use', subject: 'observe' },
+    { tool: 'computer_use', subject: 'find_window' },
+    { tool: 'computer_use', subject: 'read_text' },
+    { tool: 'computer_use', subject: 'wait_for' },
+    { tool: 'computer_use', subject: 'wait' },
+    { tool: 'computer_use', subject: 'clipboard_read' },
+    { tool: 'computer_use', subject: 'isolated_list' },
+    { tool: 'computer_use', subject: 'isolated_capture' },
+    { tool: 'computer_use', subject: 'isolated_ui_tree' },
     // 代码审查 — 只读分析（office 模式清单含此工具，此前静默回退 ask）
     { tool: 'code_review' },
     { tool: 'file_read' },
@@ -208,6 +235,7 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'wsl_desktop', subject: 'key_up' },
     { tool: 'wsl_desktop', subject: 'type' },
     { tool: 'wsl_desktop', subject: 'paste' },
+    { tool: 'wsl_desktop', subject: 'batch' },
     { tool: 'wsl_desktop', subject: 'clipboard_read' },
     { tool: 'wsl_desktop', subject: 'window_list' },
     { tool: 'wsl_desktop', subject: 'window_op' },
@@ -223,7 +251,6 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'move_file' },
     { tool: 'act_ui' },
     { tool: 'code_execute' },
-    { tool: 'browser', subject: 'eval' },
     { tool: 'browser', subject: 'eval' },
     { tool: 'code_format' },
     { tool: 'dependency_check' },
@@ -306,6 +333,8 @@ export function extractSubject(toolName: string, args: Record<string, unknown>):
     case 'git_operations':
       return (args.action as string) || ''
     case 'wsl_desktop':
+    case 'computer_use':
+    case 'desktop':
       return (args.action as string) || ''
     case 'office_docs':
       // 读类（read/info/sheets）放行、写类（replace）审批 — 按 action 分级

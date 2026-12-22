@@ -1,11 +1,28 @@
 #!/usr/bin/env bash
 # ximo-OS 镜像构建编排 — 在 WSL Debian / 任意 Debian 系 Linux 中运行
-# 用法：bash os/scripts/build-image.sh
+# 用法：bash os/scripts/build-image.sh [--profile core|desktop|office] [--arch x86-64|arm64]
 # 前置：Windows 侧已跑 npm run host:build（产出 dist-host/agent-hostd.cjs）
 set -euo pipefail
 
+PROFILE="${XIMO_OS_PROFILE:-desktop}"
+ARCH="${XIMO_OS_ARCH:-x86-64}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) PROFILE="${2:-desktop}"; shift 2 ;;
+    --arch) ARCH="${2:-x86-64}"; shift 2 ;;
+    *) echo "未知参数: $1（用法: --profile core|desktop|office --arch x86-64|arm64）"; exit 1 ;;
+  esac
+done
+
+case "$PROFILE" in
+  core|desktop|office) ;;
+  *) echo "  ✗ 非法 profile: $PROFILE（可选: core / desktop / office）"; exit 1 ;;
+esac
+
 REPO_ROOT="${XIMO_REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 STAGE="$REPO_ROOT/os/mkosi/artifacts"
+MKOSI_ARGS=(--profile="$PROFILE" --architecture="$ARCH")
+echo "[ximo-os] 目标构建配置: profile=$PROFILE, arch=$ARCH"
 
 echo "[1/5] 前置检查"
 test -f "$REPO_ROOT/dist-host/agent-hostd.cjs" || {
@@ -68,7 +85,7 @@ fi
 
 echo "[3/5] mkosi summary — 断言配置解析非空（防静默忽略）"
 cd "$REPO_ROOT/os/mkosi"
-SUMMARY="$(mkosi summary 2>&1)" || { echo "  ✗ mkosi summary 失败"; echo "$SUMMARY"; exit 1; }
+SUMMARY="$(mkosi "${MKOSI_ARGS[@]}" summary 2>&1)" || { echo "  ✗ mkosi summary 失败"; echo "$SUMMARY"; exit 1; }
 # 断言 Packages 主行非空（summary 的续行只是展示格式，见 mkosi.conf 语法注意 1）
 echo "$SUMMARY" | grep -E '^[[:space:]]*Packages:' | grep -qviE 'packages:[[:space:]]*none$' || {
   echo "  ✗ summary 未解析到 Packages（配置段可能放错）"; exit 1
@@ -83,8 +100,8 @@ echo "$POSTINSTALL_LINE" | grep -qiE 'postinstall scripts:[[:space:]]*none' && {
 }
 echo "  ✓ Packages / Postinstall Scripts 解析正常"
 
-echo "[4/5] mkosi 构建（首次会下载 Debian 基础包，约几分钟）"
-mkosi build
+echo "[4/5] mkosi 构建（profile=$PROFILE, arch=$ARCH）"
+mkosi "${MKOSI_ARGS[@]}" build
 
 echo "[5/5] 完成"
 # sudo 构建后把产物属主还给触发用户 — 后续步骤（CI 注入 config.json）需写入 overlay

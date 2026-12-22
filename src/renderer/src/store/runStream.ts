@@ -16,12 +16,13 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
 
   if (get().activeExperts.length > 0 || settings.mainAgentExpertId) await ensureAgentsLoaded()
 
-  // 长任务模式：自动拉满思考强度（ultra = 工程范式 + 监督审查）
-  // 注意：仅提升本次请求的生效值，不修改用户设置（关闭长任务后恢复原设定）
+  // 持续模式 / 长任务模式：自动锁定高自治思考强度（不覆盖用户原手动设置）
+  const isPersistent = Boolean(settings.persistentMode)
   const effectiveReasoningEffort = (conversation.longTask && settings.reasoningEffort !== 'off')
     ? 'ultra' as const
-    : settings.reasoningEffort
-  // 长任务 + ultra 时强制开启 thinkingMode — 否则注入五锁协议但 API 不发思维链（行为错乱）
+    : isPersistent
+      ? 'max' as const
+      : settings.reasoningEffort
   const effectiveThinkingMode = effectiveReasoningEffort !== 'off'
     ? true
     : settings.thinkingMode
@@ -50,14 +51,29 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
     // 活跃服务商 — 'deepseek'=内置，其余对应 settings.providers 中的自定义服务商
     providerId: settings.activeProviderId ?? 'deepseek',
     longTask: conversation.longTask,
+    persistentMode: isPersistent,
+  }
+  if (isPersistent) {
+    set({
+      streamingPersistentState: {
+        phase: 'working',
+        pass: 0,
+        maxPasses: 4,
+        startedAt: Date.now(),
+        label: '处理中',
+      },
+    })
   }
 
   const segments: StreamingSegment[] = [{ reasoning: '', content: '', toolCalls: [] }]
   const currentSeg = (): StreamingSegment => segments[segments.length - 1]
 
   let tokens: number | null = null
-  let totalTokensAccum = 0, promptTokensAccum = 0, cacheHitTokensAccum = 0, cacheMissTokensAccum = 0
+  let totalTokensAccum = 0, promptTokensAccum = 0, completionTokensAccum = 0, cacheHitTokensAccum = 0, cacheMissTokensAccum = 0
   let currentContextTokens = 0
+  let lastTokensPerSec = 0
+  let lastFirstTokenMs: number | undefined
+  let usageEstimated = false
 
   const collectedToolCalls: ToolCall[] = []
   const collectedToolResults: ToolResult[] = []
@@ -80,22 +96,51 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       const isToolStreamUpdate = chunk.toolStatus !== undefined && chunk.toolName !== undefined && chunk.toolCall === undefined
       if (chunk.content && !isToolStreamUpdate) { const seg = currentSeg(); seg.content += chunk.content; pushEvent(seg, { type: 'content', text: chunk.content }); batcher.schedule() }
       if (chunk.reasoningContent) { const seg = currentSeg(); seg.reasoning += chunk.reasoningContent; pushEvent(seg, { type: 'reasoning', text: chunk.reasoningContent }); batcher.schedule() }
+      if (chunk.streamMetrics) {
+        lastTokensPerSec = chunk.streamMetrics.tokensPerSec
+        lastFirstTokenMs = chunk.streamMetrics.firstTokenMs
+        set({
+          streamingCompletionTokens: completionTokensAccum + chunk.streamMetrics.completionTokens,
+          streamingTokensPerSec: chunk.streamMetrics.tokensPerSec,
+          streamingFirstTokenMs: chunk.streamMetrics.firstTokenMs,
+        })
+      }
       if (chunk.usage) {
         tokens = chunk.usage.totalTokens
         totalTokensAccum += chunk.usage.totalTokens
         promptTokensAccum += chunk.usage.promptTokens
+        completionTokensAccum += chunk.usage.completionTokens
         cacheHitTokensAccum += chunk.usage.promptCacheHitTokens ?? 0
         cacheMissTokensAccum += chunk.usage.promptCacheMissTokens ?? 0
         currentContextTokens = chunk.usage.totalTokens
-        set({ streamingTokens: totalTokensAccum, streamingCacheHitTokens: cacheHitTokensAccum, streamingCacheMissTokens: cacheMissTokensAccum, streamingPromptTokens: promptTokensAccum, streamingContextTokens: currentContextTokens })
+        if (chunk.usage.tokensPerSec && chunk.usage.tokensPerSec > 0) lastTokensPerSec = chunk.usage.tokensPerSec
+        if (chunk.usage.firstTokenMs !== undefined) lastFirstTokenMs = chunk.usage.firstTokenMs
+        if (chunk.usage.estimated) usageEstimated = true
+        set({
+          streamingTokens: totalTokensAccum,
+          streamingCacheHitTokens: cacheHitTokensAccum,
+          streamingCacheMissTokens: cacheMissTokensAccum,
+          streamingPromptTokens: promptTokensAccum,
+          streamingCompletionTokens: completionTokensAccum,
+          streamingContextTokens: currentContextTokens,
+          streamingTokensPerSec: lastTokensPerSec > 0 ? lastTokensPerSec : null,
+          streamingFirstTokenMs: lastFirstTokenMs ?? null,
+          streamingUsageEstimated: usageEstimated,
+        })
       }
 
       if (chunk.toolStatus === 'calling' && chunk.toolName) {
         if (chunk.toolCall) {
-          collectedToolCalls.push(chunk.toolCall)
-          const tcEntry = { name: chunk.toolName, status: 'calling' as const, args: chunk.toolCall.arguments ? JSON.stringify(chunk.toolCall.arguments) : undefined, toolCallId: chunk.toolCall.id }
-          currentSeg().toolCalls.push(tcEntry)
-          pushEvent(currentSeg(), { type: 'tool', toolName: chunk.toolName, toolCallId: chunk.toolCall.id, args: tcEntry.args, status: 'calling' })
+          const seg = currentSeg()
+          const safeId = chunk.toolCall.id || `tc-${segments.length}-${seg.toolCalls.length}`
+          const normalizedTc = chunk.toolCall.id ? chunk.toolCall : { ...chunk.toolCall, id: safeId }
+          // 防御第三方中转偶发重复 toolCall 帧导致双行渲染
+          if (!seg.toolCalls.some((t) => t.toolCallId === safeId)) {
+            collectedToolCalls.push(normalizedTc)
+            const tcEntry = { name: chunk.toolName, status: 'calling' as const, args: normalizedTc.arguments ? JSON.stringify(normalizedTc.arguments) : undefined, toolCallId: safeId }
+            seg.toolCalls.push(tcEntry)
+            pushEvent(seg, { type: 'tool', toolName: chunk.toolName, toolCallId: safeId, args: tcEntry.args, status: 'calling' })
+          }
         } else {
           const seg = currentSeg()
           for (let i = seg.toolCalls.length - 1; i >= 0; i--) {
@@ -165,6 +210,14 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         for (let i = 0; i < seg.toolCalls.length; i++) {
           if (seg.toolCalls[i].status === 'calling') seg.toolCalls[i] = { ...seg.toolCalls[i], status: 'done' as const }
         }
+        if (seg.events) {
+          for (let i = 0; i < seg.events.length; i++) {
+            const ev = seg.events[i]
+            if (ev.type === 'tool' && ev.status === 'calling') {
+              seg.events[i] = { ...ev, status: 'done' }
+            }
+          }
+        }
         segments.push({ reasoning: '', content: '', toolCalls: [], events: [] })
         batcher.schedule()
       }
@@ -188,6 +241,10 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         handleContinuationChunk(chunk.continuation, collectedToolCalls, collectedToolResults, currentSeg, () => batcher.schedule())
       }
 
+      if (chunk.persistentState) {
+        set({ streamingPersistentState: chunk.persistentState })
+      }
+
       if (chunk.taskIntent) {
         handleTaskIntentChunk(chunk.taskIntent, collectedToolCalls, collectedToolResults, currentSeg, () => batcher.schedule())
       }
@@ -195,9 +252,31 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       if (chunk.done) {
         batcher.cancel()
         trimTrailingEmpty(segments)
-        const allContent = flatContent(segments)
+        const stripMarker = (s: string): string => s.replace(/\s*<!--\s*PERSISTENT_VERIFIED\s*-->\s*/g, '').trimEnd()
+        const allContent = stripMarker(flatContent(segments))
         const allReasoning = flatReasoning(segments)
-        const persistSegments = computePersistSegments(segments)
+        const persistSegments = computePersistSegments(segments)?.map((seg) => ({
+          ...seg,
+          content: stripMarker(seg.content),
+          ...(seg.events
+            ? {
+                events: seg.events.map((ev) =>
+                  ev.type === 'content' && ev.text ? { ...ev, text: stripMarker(ev.text) } : ev
+                ),
+              }
+            : {}),
+        }))
+
+        const buildTokenPatch = () => ({
+          total: totalTokensAccum,
+          prompt: promptTokensAccum,
+          completion: completionTokensAccum,
+          cacheHit: cacheHitTokensAccum,
+          cacheMiss: cacheMissTokensAccum,
+          tokensPerSec: lastTokensPerSec > 0 ? lastTokensPerSec : undefined,
+          firstTokenMs: lastFirstTokenMs,
+          estimated: usageEstimated,
+        })
 
         if (chunk.error) {
           const hasTokenData = totalTokensAccum > 0
@@ -205,7 +284,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
             persistAssistantMessage(get, set, conversationId, {
               content: allContent, reasoningContent: allReasoning || undefined, segments: persistSegments,
               tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
-            }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum } : null, chunk.error, currentContextTokens || undefined)
+            }, hasTokenData ? buildTokenPatch() : null, chunk.error, currentContextTokens || undefined)
             persistedRef = true
           } else {
             set({ error: chunk.error, ...STREAMING_RESET })
@@ -214,14 +293,14 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           return
         }
 
-        const finalTokens = tokens ?? get().streamingTokens
+        const finalTokens = totalTokensAccum > 0 ? totalTokensAccum : (tokens ?? get().streamingTokens)
         const hasToolData = collectedToolCalls.length > 0 || collectedToolResults.length > 0
         persistAssistantMessage(get, set, conversationId, {
           content: allContent || get().streamingContent, reasoningContent: allReasoning || undefined,
           segments: persistSegments, model: get().settings?.model, tokens: finalTokens ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
-        }, { total: totalTokensAccum, prompt: promptTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum }, undefined, currentContextTokens || undefined)
+        }, buildTokenPatch(), undefined, currentContextTokens || undefined)
         persistedRef = true
       }
     })
@@ -238,13 +317,14 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       persistAssistantMessage(get, set, conversationId, {
         content: allContent, reasoningContent: allReasoning || undefined, segments: persistSegments,
         tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
-      }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum } : null, `发送失败：${msg}`, currentContextTokens || undefined)
+      }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated } : null, `发送失败：${msg}`, currentContextTokens || undefined)
     } else {
       set({ error: `发送失败：${msg}`, ...STREAMING_RESET })
     }
+    persistedRef = true
   } finally {
     batcher.cancel()
-    if (get().isStreaming) {
+    if (!persistedRef && get().isStreaming) {
       trimTrailingEmpty(segments)
       const finalContent = flatContent(segments) || get().streamingContent
       const finalReasoning = flatReasoning(segments) || get().streamingReasoning
@@ -257,7 +337,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           model: get().settings?.model, tokens: (tokens ?? get().streamingTokens) ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
-        }, { total: totalTokensAccum, prompt: promptTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum }, undefined, currentContextTokens || undefined)
+        }, { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated }, undefined, currentContextTokens || undefined)
       } else {
         // 空响应（无内容无推理）— 移除空占位消息，避免残留空白气泡
         const assistantId = get().streamingAssistantId

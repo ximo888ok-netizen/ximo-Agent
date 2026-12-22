@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Key, Cpu, Users, Wrench, Gauge, Info } from 'lucide-react'
+import { X, Key, Cpu, Users, Wrench, Gauge, Info, History } from 'lucide-react'
 import { useStore } from '@renderer/store/useStore'
 import type { AppSettings, TestResult, TransitionAnimationFile } from '@shared/types'
 import { FALLBACK_SETTINGS, type TabId, type TestState } from './shared-components'
@@ -9,11 +9,14 @@ import { AgentTab } from './AgentTab'
 import { ToolsTab } from './ToolsTab'
 import { AppearanceTab } from './AppearanceTab'
 import { AboutTab } from './AboutTab'
+import { ComputerHistoryView } from '../panels/ComputerCenter/ComputerHistoryView'
+import { ComputerControlView } from '../panels/ComputerCenter/ComputerControlView'
 
 const TABS: { id: TabId; label: string; icon: typeof Key }[] = [
   { id: 'api', label: 'API 配置', icon: Key },
   { id: 'model', label: '模型与推理', icon: Cpu },
   { id: 'agent', label: 'Agent 编排', icon: Users },
+  { id: 'computer', label: '电脑与历史', icon: History },
   { id: 'tools', label: '工具设置', icon: Wrench },
   { id: 'appearance', label: '外观与数据', icon: Gauge },
   { id: 'about', label: '关于', icon: Info }
@@ -170,7 +173,7 @@ export function SettingsModal(): React.ReactElement | null {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={() => setShowSettings(false)}
     >
       <div
@@ -178,36 +181,49 @@ export function SettingsModal(): React.ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
-          <h2 className="text-base font-semibold text-text-primary">设置</h2>
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[15px] font-semibold text-text-primary" style={{ letterSpacing: 'var(--tracking-tight)' }}>
+              设置
+            </h2>
+            <span className="rounded-control border border-border-subtle bg-bg-surface-soft px-1.5 py-0.5 font-mono text-[10px] text-text-muted">
+              Ctrl+,
+            </span>
+          </div>
           <button
+            type="button"
             onClick={() => setShowSettings(false)}
-            className="icon-btn rounded-card p-1.5"
+            className="icon-btn rounded-control p-1.5"
+            aria-label="关闭设置"
           >
             <X size={16} />
           </button>
         </div>
 
         <div className="flex min-h-0 flex-1">
-          {/* 左侧标签栏 */}
-          <nav className="glass w-44 flex-shrink-0 border-r border-border-subtle p-2">
-            {TABS.map((tab) => {
-              const Icon = tab.icon
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`mb-0.5 flex w-full items-center gap-2 rounded-card px-3 py-2 text-sm transition-colors ${
-                    activeTab === tab.id
-                      ? 'bg-accent/15 text-accent'
-                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'
-                  }`}
-                >
-                  <Icon size={16} />
-                  {tab.label}
-                </button>
-              )
-            })}
+          {/* 左侧标签栏 — 与主侧栏一致的纯净平光侧导 */}
+          <nav className="w-52 flex-shrink-0 border-r border-border-subtle bg-bg-surface-soft p-3">
+            <div className="space-y-0.5">
+              {TABS.map((tab) => {
+                const Icon = tab.icon
+                const isActive = activeTab === tab.id
+                return (
+                  <button
+                    type="button"
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-card px-3 py-2 text-[13px] transition-colors duration-fast ${
+                      isActive
+                        ? 'border border-border-subtle bg-bg-surface font-semibold text-text-primary'
+                        : 'border border-transparent font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary'
+                    }`}
+                  >
+                    <Icon size={14} strokeWidth={isActive ? 2 : 1.75} className={isActive ? 'text-accent' : 'text-text-muted'} />
+                    <span>{tab.label}</span>
+                  </button>
+                )
+              })}
+            </div>
           </nav>
 
           {/* 右侧内容区 */}
@@ -225,6 +241,14 @@ export function SettingsModal(): React.ReactElement | null {
             )}
             {activeTab === 'model' && <ModelTab local={local} update={update} />}
             {activeTab === 'agent' && <AgentTab local={local} update={update} />}
+            {activeTab === 'computer' && (
+              <div className="space-y-6">
+                <ComputerHistoryView onAskDone={() => setShowSettings(false)} />
+                <div className="border-t border-border-subtle pt-4">
+                  <ComputerControlView onActionStarted={() => setShowSettings(false)} />
+                </div>
+              </div>
+            )}
             {activeTab === 'tools' && <ToolsTab local={local} update={update} />}
             {activeTab === 'appearance' && (
               <AppearanceTab
@@ -246,26 +270,32 @@ export function SettingsModal(): React.ReactElement | null {
         </div>
 
         {/* 底部按钮 */}
-        <div className="flex items-center justify-between border-t border-border-subtle px-5 py-3">
+        <div className="flex items-center justify-between border-t border-border-subtle bg-bg-surface px-6 py-3.5">
           <button
+            type="button"
             onClick={handleReset}
-            className="text-xs text-text-muted transition-colors hover:text-text-primary active:scale-[0.97]"
+            className="text-xs text-text-muted transition-colors hover:text-text-primary"
           >
             恢复默认
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {hasChanges && (
-              <span className="text-xs text-state-warning/80 animate-pulse-dot">有未保存的更改</span>
+              <span className="inline-flex items-center gap-1.5 text-xs text-state-warning">
+                <span className="h-1.5 w-1.5 rounded-full bg-state-warning" />
+                有未保存的更改
+              </span>
             )}
             <button
+              type="button"
               onClick={() => setShowSettings(false)}
-              className="btn-ghost rounded-panel px-4 py-2 text-sm"
+              className="btn-ghost rounded-card px-4 py-2 text-xs font-medium"
             >
               取消
             </button>
             <button
+              type="button"
               onClick={handleSave}
-              className="btn-liquid rounded-panel px-5 py-2 text-sm font-medium"
+              className="btn-liquid rounded-card px-4 py-2 text-xs font-medium"
             >
               保存设置
             </button>

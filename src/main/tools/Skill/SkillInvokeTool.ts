@@ -6,6 +6,7 @@ import { RrwebReplayer } from './RrwebReplayer'
 import { callSubAgentWithTools } from './AgentExpertTool'
 import type { Skill } from '@shared/types'
 import { executeBrowserStep, findSimilarSkill } from './skill-invoke-helpers'
+import { executeHybridSkill } from './hybrid-skill-executor'
 
 /**
  * SkillInvokeTool — 技能调用工具（支持 rrweb 回放）
@@ -34,6 +35,10 @@ export class SkillInvokeTool implements Tool {
         url_override: {
           type: 'string',
           description: '覆盖技能的起始 URL（用于在不同网站执行相同流程）'
+        },
+        params: {
+          type: 'object',
+          description: '混合自愈技能的可变参数键值表（用于替换 {{param}} 模板占位符）'
         }
       },
       required: ['skill_name']
@@ -91,6 +96,14 @@ export class SkillInvokeTool implements Tool {
     // 专家技能 — 以专家系统提示词启动子 Agent 处理任务
     if (skill.source === 'expert' && skill.systemPrompt) {
       return this.invokeExpertSkill(skill, toolCall, onChunk, signal, context)
+    }
+
+    // 混合自愈技能 — 优先走 Tier 1 API 快路径 → Tier 2 参数化步骤 → Tier 3 V4.1-Flash 视觉自愈
+    if (skill.hybridSpec) {
+      const rawParams = (toolCall.arguments.params && typeof toolCall.arguments.params === 'object')
+        ? (toolCall.arguments.params as Record<string, string>)
+        : {}
+      return executeHybridSkill(skill, toolCall.id, rawParams, urlOverride, onChunk, signal, context)
     }
 
     // 优先使用 rrweb 事件流回放

@@ -11,9 +11,11 @@ interface SessionBarProps {
 }
 
 function formatDuration(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
+  if (hours > 0) return `${hours}h ${minutes}m`
   if (minutes > 0) return `${minutes}m ${seconds}s`
   return `${seconds}s`
 }
@@ -79,35 +81,35 @@ export function SessionBar({
   const activeCalls = toolCalls.filter((tc) => tc.status === 'calling')
 
   return (
-    <div className="flex items-center justify-between border-b border-border-subtle glass px-4 h-8">
+    <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-subtle bg-bg-surface px-5">
       {/* 左侧：项目路径 + Git 分支 */}
-      <div className="flex items-center gap-2 min-w-0">
-        <FolderOpen size={13} className="text-text-muted shrink-0" />
-        <span className="text-xs text-text-secondary truncate">
+      <div className="flex min-w-0 items-center gap-2">
+        <FolderOpen size={14} className="shrink-0 text-text-muted" />
+        <span className="truncate font-mono text-xs text-text-secondary">
           {projectPath || '未打开项目'}
         </span>
         {gitBranch && (
           <div className="relative flex items-center">
             <button
               onClick={() => setShowBranches(!showBranches)}
-              className="chip flex items-center gap-1 px-1.5 py-0.5 text-caption text-accent hover:border-accent/40 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter]"
+              className="flex items-center gap-1 rounded-control border border-border-subtle bg-bg-surface-soft px-2 py-0.5 text-caption font-medium text-accent transition-colors hover:border-accent/40 hover:bg-bg-surface"
             >
-              <GitBranch size={11} />
+              <GitBranch size={11.5} />
               {gitBranch}
               <ChevronDown size={11} className="text-text-muted" />
             </button>
             {showBranches && branches.length > 0 && (
-              <div className="glass-strong absolute left-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-panel border border-border-subtle py-1 shadow-glass animate-scale-in min-w-[120px]">
+              <div className="popover-menu absolute left-0 top-full z-50 mt-1.5 max-h-48 min-w-[140px] overflow-y-auto p-1 animate-fade-scale">
                 {branches.map((b) => (
                   <button
                     key={b}
                     onClick={() => void handleSwitchBranch(b)}
-                    className={`flex w-full items-center gap-1.5 px-2 py-1 text-caption hover:bg-bg-hover transition-colors ${
-                      b === gitBranch ? 'text-accent font-medium' : 'text-text-secondary'
+                    className={`flex w-full items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs transition-colors hover:bg-bg-hover ${
+                      b === gitBranch ? 'font-medium text-accent' : 'text-text-secondary'
                     }`}
                   >
-                    <GitBranch size={11} />
-                    {b}
+                    <GitBranch size={11.5} />
+                    <span className="truncate">{b}</span>
                     {b === gitBranch && <span className="ml-auto text-state-success">✓</span>}
                   </button>
                 ))}
@@ -118,30 +120,31 @@ export function SessionBar({
       </div>
 
       {/* 右侧：运行 + 模型 + Token + 计时 */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex shrink-0 items-center gap-2.5">
         {onRunProject && projectPath && (
-          <button aria-label="一键运行项目"
+          <button
+            aria-label="一键运行项目"
             onClick={onRunProject}
-            className="chip flex items-center gap-1 px-2 py-0.5 text-caption text-state-success hover:border-state-success/40 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter]"
+            className="flex items-center gap-1 rounded-control border border-state-success/25 bg-state-success/10 px-2.5 py-1 text-xs font-medium text-state-success transition-colors hover:bg-state-success/15"
             title="一键运行项目"
           >
-            <Play size={11} />
+            <Play size={11.5} />
             运行
           </button>
         )}
         {activeCalls.length > 0 && (
           <span className="flex items-center gap-1 text-xs text-accent">
-            <Loader2 size={11} className="animate-spin" />
+            <Loader2 size={12} className="animate-spin" />
             <span>{activeCalls[0].name}</span>
           </span>
         )}
-        <span className="text-xs text-text-muted">{model}</span>
+        <span className="rounded-control border border-border-subtle bg-bg-surface-soft px-2 py-0.5 font-mono text-caption text-text-secondary">{model}</span>
         {tokenCount !== null && (
-          <span className="text-xs text-text-muted">
-            {tokenCount.toLocaleString()} tokens
+          <span className="font-mono text-xs tabular-nums text-text-muted">
+            {tokenCount.toLocaleString()} tok
           </span>
         )}
-        <span className="text-xs text-text-muted">{formatDuration(elapsed)}</span>
+        <span className="font-mono text-xs tabular-nums text-text-muted">{formatDuration(elapsed)}</span>
       </div>
     </div>
   )

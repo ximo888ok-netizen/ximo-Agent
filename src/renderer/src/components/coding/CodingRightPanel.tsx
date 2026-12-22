@@ -41,24 +41,24 @@ export function CodingRightPanel(): React.ReactElement {
   const [tab, setTab] = useState<RightTab>('files')
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-border-subtle glass">
-      {/* 标签页栏 */}
-      <div className="flex shrink-0 border-b border-border-subtle">
+    <aside className="flex h-full w-full flex-col">
+      {/* 标签页栏 — 与主画布顶栏同高 h-11 对齐 */}
+      <div className="flex h-11 shrink-0 border-b border-border-subtle bg-bg-surface">
         <TabButton
           active={tab === 'files'}
-          icon={<FolderTree size={13} />}
+          icon={<FolderTree size={13.5} />}
           label="文件"
           onClick={() => setTab('files')}
         />
         <TabButton
           active={tab === 'changes'}
-          icon={<FileDiff size={13} />}
+          icon={<FileDiff size={13.5} />}
           label="变更"
           onClick={() => setTab('changes')}
         />
         <TabButton
           active={tab === 'tasks'}
-          icon={<ListTodo size={13} />}
+          icon={<ListTodo size={13.5} />}
           label="任务"
           onClick={() => setTab('tasks')}
         />
@@ -91,11 +91,12 @@ function TabButton({
 }): React.ReactElement {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 px-2 py-2 text-caption font-medium transition-colors border-b-2 ${
+      className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition-colors ${
         active
-          ? 'border-accent text-accent bg-accent/5'
-          : 'border-transparent text-text-muted hover:text-text-secondary hover:bg-bg-hover-soft'
+          ? 'border-accent text-accent font-semibold'
+          : 'border-transparent text-text-muted hover:text-text-primary'
       }`}
     >
       {icon}
@@ -113,30 +114,31 @@ function CodingEntriesPanel(): React.ReactElement {
         <h3 className="text-sm font-semibold tracking-tight text-text-primary">编码工具</h3>
         <p className="mt-1 text-xs text-text-muted">快速执行编码操作</p>
       </div>
-      <div className="flex-1 px-3 space-y-2 overflow-y-auto pb-3">
+      <div className="flex-1 space-y-2 overflow-y-auto px-3 pb-3">
         {CODING_ENTRIES.map((entry, idx) => {
           const IconCmp = entry.icon
           return (
             <button
+              type="button"
               key={entry.id}
               onClick={() => sendMessage(entry.prompt, { skipNetworkHint: true })}
-              className="ios-card group flex w-full items-center gap-3 p-3 text-left animate-slide-up"
-              style={{ animationDelay: `${idx * 50}ms`, animationFillMode: 'backwards' }}
+              className="group flex w-full items-center gap-3 rounded-card border border-border-subtle bg-bg-surface-soft p-3 text-left transition-colors hover:border-border-DEFAULT hover:bg-bg-surface animate-slide-up"
+              style={{ animationDelay: `${idx * 35}ms`, animationFillMode: 'backwards' }}
             >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-panel bg-accent/10 text-accent transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-base group-hover:bg-accent/20 group-hover:shadow-glow group-hover:scale-105">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-card bg-accent/10 text-accent transition-colors group-hover:bg-accent/15">
                 <IconCmp size={16} />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-medium text-text-primary">{entry.label}</p>
+                <p className="text-[13px] font-medium text-text-primary">{entry.label}</p>
                 <p className="text-caption text-text-muted">{entry.subtitle}</p>
               </div>
             </button>
           )
         })}
       </div>
-      <div className="flex-shrink-0 border-t border-border-subtle px-3 py-2">
-        <div className="ios-card border-dashed flex items-center gap-2 px-3 py-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-card text-text-muted"><FolderSearch size={13} /></span>
+      <div className="flex-shrink-0 border-t border-border-subtle px-3 py-2.5">
+        <div className="flex items-center gap-2 rounded-card border border-dashed border-border-subtle bg-bg-surface-soft px-3 py-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-control text-text-muted"><FolderSearch size={13} /></span>
           <p className="text-caption text-text-muted">打开项目后显示文件树</p>
         </div>
       </div>

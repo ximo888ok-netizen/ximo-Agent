@@ -48,18 +48,17 @@ export function StylePicker(): React.ReactElement {
   return (
     <div className="relative" ref={ref}>
       <button
+        type="button"
         onClick={() => { setOpen(!open); setSearch(''); setCategory(null) }}
-        className={`chip flex items-center gap-1 px-2 py-0.5 text-caption transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95 ${
-          activeStyleId
-            ? 'border-accent/30 text-accent bg-accent/10'
-            : open
-              ? 'border-accent/40 text-accent bg-accent/8'
-              : 'text-text-muted hover:text-text-secondary'
+        className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border px-2 text-xs font-medium transition-colors duration-fast active:scale-95 ${
+          activeStyleId || open
+            ? 'border-accent/25 bg-accent/10 text-accent'
+            : 'border-transparent text-text-muted hover:bg-bg-hover hover:text-text-primary'
         }`}
         title="绑定设计风格"
       >
-        <Palette size={13} />
-        风格{activeStyleId ? '' : ''}
+        <Palette size={13.5} />
+        <span>风格</span>
       </button>
 
       {/* 风格选择弹出面板 */}

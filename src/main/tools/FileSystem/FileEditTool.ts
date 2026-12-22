@@ -80,8 +80,19 @@ export class FileEditTool implements Tool {
     try {
       const content = await readFile(normalized, 'utf-8')
 
-      // 查找第一个匹配
-      const index = content.indexOf(oldStr)
+      // 查找第一个匹配；若 Windows CRLF 文件与 LF oldStr 仅换行符不同，自动按文件原始换行符对齐
+      let targetOld = oldStr
+      let targetNew = newStr
+      let index = content.indexOf(targetOld)
+      if (index === -1 && content.includes('\r\n') && !oldStr.includes('\r\n') && oldStr.includes('\n')) {
+        const crlfOld = oldStr.replace(/\n/g, '\r\n')
+        const crlfIndex = content.indexOf(crlfOld)
+        if (crlfIndex !== -1) {
+          targetOld = crlfOld
+          targetNew = newStr.replace(/\r?\n/g, '\r\n')
+          index = crlfIndex
+        }
+      }
       if (index === -1) {
         return {
           toolCallId: toolCall.id,
@@ -94,7 +105,7 @@ export class FileEditTool implements Tool {
       }
 
       // 检查是否有多个匹配
-      const secondIndex = content.indexOf(oldStr, index + oldStr.length)
+      const secondIndex = content.indexOf(targetOld, index + targetOld.length)
       if (secondIndex !== -1) {
         return {
           toolCallId: toolCall.id,
@@ -107,7 +118,7 @@ export class FileEditTool implements Tool {
       }
 
       // 执行替换
-      const newContent = content.slice(0, index) + newStr + content.slice(index + oldStr.length)
+      const newContent = content.slice(0, index) + targetNew + content.slice(index + targetOld.length)
 
       // 写入前自动快照
       const snapshotPath = await snapshotFile(normalized)

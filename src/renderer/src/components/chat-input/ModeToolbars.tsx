@@ -1,6 +1,5 @@
 import type React from 'react'
 import { FolderOpen, X } from 'lucide-react'
-import { OfficeToolbar } from './OfficeToolbar'
 import { getSlashCommands } from './constants'
 
 interface ModeToolbarsProps {
@@ -9,47 +8,62 @@ interface ModeToolbarsProps {
   onOpenProject: () => void
   onClearProject: () => void
   onSlashCommand: (cmd: string, systemHint?: string) => void
+  emptyState?: boolean
 }
 
-/** 模式专属工具栏 — office/coding/design 各自的快捷操作栏 */
+/**
+ * ModeToolbars — 轻量上下文快捷条
+ *
+ * - office 模式：后台工具与技能已统一收敛进输入框「选项」面板，下方保持完全干净。
+ * - coding 模式：空态由 EmptyStarterCards 承接快捷入口；进入对话后仅保留紧凑项目路径与斜杠快捷命令。
+ * - design 模式：保持零噪点。
+ */
 export function ModeToolbars({
-  currentMode, projectPath, onOpenProject, onClearProject, onSlashCommand,
+  currentMode, projectPath, onOpenProject, onClearProject, onSlashCommand, emptyState = false,
 }: ModeToolbarsProps): React.ReactElement | null {
-  if (currentMode === 'office') {
-    return <OfficeToolbar />
-  }
+  if (currentMode !== 'coding') return null
+  if (emptyState && !projectPath) return null
 
-  if (currentMode === 'coding') {
-    return (
-      <div className="flex items-center gap-1 flex-wrap">
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <div className="inline-flex h-6 items-center overflow-hidden rounded-full border border-border-subtle bg-bg-surface-soft transition-colors hover:border-border-DEFAULT">
         <button
+          type="button"
           onClick={onOpenProject}
-          className="chip flex items-center gap-1 px-2 py-0.5 text-caption border-accent/25 text-accent hover:bg-accent/10 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95"
+          className="flex h-full items-center gap-1.5 pl-2.5 pr-2 font-mono text-[11px] text-text-secondary transition-colors hover:text-text-primary"
+          title={projectPath ? `当前项目：${projectPath}（点击切换）` : '选择项目目录'}
         >
-          <FolderOpen size={11} />
-          {projectPath ? projectPath.split(/[/\\]/).pop() : '打开项目'}
+          <FolderOpen size={11.5} className="shrink-0 text-text-muted" />
+          <span className="max-w-[160px] truncate">{projectPath ? projectPath.split(/[/\\]/).pop() : '打开项目'}</span>
         </button>
         {projectPath && (
-          <button aria-label="解除项目绑定" onClick={onClearProject} className="text-caption text-text-muted hover:text-state-error transition-colors active:scale-[0.97]" title="解除项目绑定">
-            <X size={11} />
+          <button
+            type="button"
+            aria-label="解除项目绑定"
+            onClick={onClearProject}
+            className="flex h-full items-center justify-center border-l border-border-subtle px-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-state-error"
+            title="解除项目绑定"
+          >
+            <X size={10.5} />
           </button>
         )}
-        <span className="mx-1 text-text-quaternary">|</span>
-        {getSlashCommands(currentMode).map(({ cmd, systemHint }) => (
-          <button
-            key={cmd}
-            onClick={() => onSlashCommand(cmd, systemHint)}
-            className="chip px-2 py-0.5 text-caption text-text-muted hover:text-accent hover:border-accent/30 hover:bg-accent/5 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast active:scale-95"
-          >
-            {cmd}
-          </button>
-        ))}
       </div>
-    )
-  }
 
-  // design 模式不再显示「试试：…」建议清单 —— 一句欢迎语已经说明模式用途，
-  // 再叠一行建议 prompt 等于把快捷指令换个形式堆回来。
-
-  return null
+      {!emptyState && (
+        <>
+          <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden="true" />
+          {getSlashCommands(currentMode).map(({ cmd, systemHint }) => (
+            <button
+              type="button"
+              key={cmd}
+              onClick={() => onSlashCommand(cmd, systemHint)}
+              className="inline-flex h-6 items-center rounded-full border border-transparent px-2 font-mono text-[11px] text-text-muted transition-colors hover:border-border-subtle hover:bg-bg-surface-soft hover:text-text-primary"
+            >
+              {cmd}
+            </button>
+          ))}
+        </>
+      )}
+    </div>
+  )
 }

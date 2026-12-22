@@ -18,6 +18,7 @@ import { callSubAgentWithTools } from './tools/Skill/sub-agent'
 import { agentSystemStore } from './AgentSystemStore'
 import { loadSettings, saveSettings, loadConversations } from './store'
 import { resolveActiveProvider } from './deepseek/provider'
+import { DS_MODEL_FLASH } from '@shared/models'
 import type { ToolContext } from '@shared/types'
 
 /** 感知间隔 */
@@ -144,6 +145,9 @@ class AssistWatcherImpl {
       const verdict = await this.analyze(perception)
       if (!verdict || !verdict.shouldHelp || !verdict.proposedTask?.trim()) return
 
+      // 3.5) 标题级去重 — 同一任务换了窗口/观测角度 30 分钟内同样不重复打扰
+      if (verdict.title && this.isDuplicate(hash(`title:${verdict.title.trim()}`))) return
+
       const proposal: AssistProposal = {
         id: genId(),
         title: (verdict.title || '检测到可分担的工作').slice(0, 60),
@@ -209,12 +213,18 @@ class AssistWatcherImpl {
       '需要分担时：{"shouldHelp": true, "title": "一句话任务名", "observation": "画面依据（简短）", "proposedTask": "给后台 Agent 的完整任务指令"}',
     ].join('\n')
 
+    // 巡检分类器优先使用低价极速的 deepseek-flash + low 思考强度，避免后台默默烧旗舰推理 Token
+    const isBuiltInDeepSeek = !settings.activeProviderId || settings.activeProviderId === 'deepseek'
+    const classifierModel = isBuiltInDeepSeek ? DS_MODEL_FLASH : settings.model
+
     const result = await callSubAgentWithTools(
       {
         apiKey: provider.apiKey,
         baseUrl: provider.baseUrl,
-        model: settings.model,
-        reasoningEffort: settings.reasoningEffort ?? 'high',
+        model: classifierModel,
+        subAgentModel: classifierModel,
+        reasoningEffort: 'low',
+        subAgentReasoningEffort: 'low',
         subAgentTimeout: 60,
         mode: 'office',
         autoModeLevel: 'off',
@@ -257,7 +267,7 @@ class AssistWatcherImpl {
   private remember(signature: string, title: string): void {
     this.dedup.push({ signature, at: Date.now() })
     // 任务名也参与签名 — 同名任务换观测角度也不重复打扰
-    if (title) this.dedup.push({ signature: hash(`title:${title}`), at: Date.now() })
+    if (title) this.dedup.push({ signature: hash(`title:${title.trim()}`), at: Date.now() })
     if (this.dedup.length > MAX_DEDUP_RECORDS * 2) {
       this.dedup = this.dedup.slice(-MAX_DEDUP_RECORDS)
     }

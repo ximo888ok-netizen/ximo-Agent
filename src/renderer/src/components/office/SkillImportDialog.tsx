@@ -27,11 +27,11 @@ export function SkillImportDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={handleClose}
     >
       <div
-        className="mx-4 w-full max-w-lg rounded-panel border border-border-subtle bg-bg-base p-5 shadow-2xl"
+        className="glass-panel mx-4 w-full max-w-lg p-6 animate-fade-scale"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 弹窗头部 */}
@@ -98,18 +98,20 @@ AI 指令内容...`}</pre>
         )}
 
         {/* 操作按钮 */}
-        <div className="mt-3 flex justify-end gap-2">
+        <div className="mt-4 flex justify-end gap-2">
           <button
+            type="button"
             onClick={handleClose}
             disabled={importing}
-            className="rounded-card px-3 py-1.5 text-xs text-text-secondary transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-bg-hover disabled:opacity-50 active:scale-[0.97]"
+            className="btn-ghost rounded-card px-4 py-2 text-xs font-medium disabled:opacity-50"
           >
             取消
           </button>
           <button
+            type="button"
             onClick={() => void onImportFromText(importText)}
             disabled={importing || !importText.trim()}
-            className="btn-liquid rounded-card px-4 py-1.5 text-xs font-medium disabled:opacity-50"
+            className="btn-liquid rounded-card px-4 py-2 text-xs font-medium disabled:opacity-50"
           >
             {importing ? '导入中...' : '导入'}
           </button>

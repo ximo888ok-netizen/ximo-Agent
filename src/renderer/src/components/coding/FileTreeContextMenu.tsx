@@ -212,7 +212,7 @@ export function FileTreeContextMenu({ state, onClose, onRefresh, onEdit }: FileT
   return (
     <div
       ref={menuRef}
-      className="fixed z-[300] min-w-[180px] rounded-panel border border-border-subtle bg-bg-elevated py-1 shadow-2xl"
+      className="popover-menu fixed z-[300] min-w-[180px] py-1"
       style={{ left: pos.x, top: pos.y }}
     >
       {/* 文件名标题 */}

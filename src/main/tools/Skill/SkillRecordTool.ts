@@ -1,11 +1,10 @@
-import type { ToolDefinition, ToolCall, ToolResult } from '@shared/types'
+import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
 import type { Tool } from '@main/tools/Tool'
 import {
   startRecording,
   stopRecording,
   isRecording,
   getRecordingSession,
-  appendStep,
   loadSkills,
   saveSkills,
   getRrwebEventCount
@@ -14,6 +13,8 @@ import type { Skill } from '@shared/types'
 import { RrwebRecorder } from './RrwebRecorder'
 import { BrowserManager } from '@main/tools/Browser/BrowserManager'
 import { isEmbeddedBrowserActive, executeWebviewCommand } from '@main/tools/Browser/WebviewBridge'
+import { compileRecordedSkill } from './hybrid-skill-compiler'
+import { NetworkCaptureTool } from '@main/tools/Network/NetworkCaptureTool'
 
 /**
  * SkillRecordTool — 技能录制工具（基于 rrweb）
@@ -36,8 +37,8 @@ export class SkillRecordTool implements Tool {
       properties: {
         action: {
           type: 'string',
-          description: '操作类型：start=开始录制，stop=停止录制并生成技能，status=查询当前录制状态',
-          enum: ['start', 'stop', 'status']
+          description: '操作类型：start=开始录制，stop=停止录制并自动编译为混合自愈技能，compile=将已有技能重新编译为 API/GUI 混合自愈技能，status=查询状态',
+          enum: ['start', 'stop', 'compile', 'status']
         },
         url: {
           type: 'string',
@@ -60,7 +61,7 @@ export class SkillRecordTool implements Tool {
     }
   }
 
-  async execute(toolCall: ToolCall): Promise<ToolResult> {
+  async execute(toolCall: ToolCall, _onChunk?: (chunk: StreamChunk) => void, _signal?: AbortSignal, context?: ToolContext): Promise<ToolResult> {
     const { action, url, name, description, tags } = toolCall.arguments
 
     switch (action) {
@@ -149,6 +150,24 @@ export class SkillRecordTool implements Tool {
         const skillDesc = (description as string) || generateSkillDescription(session.steps, session.startUrl)
         const skillTags = typeof tags === 'string' ? tags.split(',').map(t => t.trim()) : []
 
+        // 自动编译为 API/GUI 混合自愈技能 + 标准 SKILL.md
+        const captured = NetworkCaptureTool.requests.map((r) => ({
+          method: r.method,
+          url: r.url,
+          headers: r.requestHeaders,
+          status: r.status,
+          resourceType: r.contentType?.includes('json') ? 'xhr' : undefined,
+        }))
+        const compiled = await compileRecordedSkill({
+          name: skillName,
+          description: skillDesc,
+          startUrl: session.startUrl,
+          steps: session.steps,
+          capturedRequests: captured,
+          apiKey: context?.apiKey,
+          baseUrl: context?.baseUrl,
+        })
+
         const skill: Skill = {
           id: session.id,
           name: skillName,
@@ -160,7 +179,10 @@ export class SkillRecordTool implements Tool {
           rrwebEvents: session.rrwebEvents.length > 0 ? session.rrwebEvents : undefined,
           tags: skillTags,
           source: 'recorded',
-          startUrl: session.startUrl
+          startUrl: session.startUrl,
+          apiEndpoints: compiled.spec.apiSteps.map((a) => `${a.method} ${a.urlTemplate}`),
+          hybridSpec: compiled.spec,
+          compiledSkillMd: compiled.skillMd,
         }
 
         // 持久化技能
@@ -168,20 +190,60 @@ export class SkillRecordTool implements Tool {
         skills.unshift(skill)
         await saveSkills(skills)
 
-        // 生成技能摘要
         const stepsSummary = session.steps.map((s, i) =>
           `  ${i + 1}. ${s.tool}${s.description ? ` — ${s.description}` : ''}${s.arguments.url ? ` (${s.arguments.url})` : ''}${s.arguments.selector ? ` [${s.arguments.selector}]` : ''}${s.arguments.text ? ` "${s.arguments.text}"` : ''}`
         ).join('\n')
 
+        const hybridInfo = `\n**混合自愈编译**：参数 ${compiled.spec.params.length} 个 · API 快路径 ${compiled.spec.apiSteps.length} 条 · 已生成标准 SKILL.md`
         const rrwebInfo = session.rrwebEvents.length > 0
           ? `\n**rrweb 事件流**：${session.rrwebEvents.length} 个事件（可用于真实网页回放）`
-          : '\n**rrweb 事件流**：无（将使用步骤回放）'
+          : '\n**rrweb 事件流**：无（将使用参数化步骤 / 视觉自愈回放）'
 
         return {
           toolCallId: toolCall.id,
           toolName: 'skill_record',
-          content: `✅ 技能已生成！\n\n**技能名称**：${skillName}\n**技能描述**：${skillDesc}\n**操作步骤**（共 ${session.steps.length} 步）：\n${stepsSummary}${rrwebInfo}\n**标签**：${skillTags.length > 0 ? skillTags.join(', ') : '无'}\n\n后续遇到相似任务时，Agent 会自动匹配并调用此技能（通过 skill_invoke），也可以手动指定技能名称调用。`,
+          content: `✅ 混合自愈技能已编译保存！\n\n**技能名称**：${skillName}\n**技能描述**：${skillDesc}\n**操作步骤**（共 ${session.steps.length} 步）：\n${stepsSummary}${hybridInfo}${rrwebInfo}\n**标签**：${skillTags.length > 0 ? skillTags.join(', ') : '无'}\n\n后续可通过 skill_invoke 传参调用（优先 API 快路径，失效自动降级 DOM 与 V4.1-Flash 视觉自愈）。`,
           success: true
+        }
+      }
+
+      case 'compile': {
+        const targetName = String(name || '').trim()
+        const skills = await loadSkills()
+        const idx = skills.findIndex((s) => s.name === targetName)
+        if (idx < 0) {
+          return { toolCallId: toolCall.id, toolName: 'skill_record', content: `未找到技能 "${targetName}"`, success: false, error: '技能不存在' }
+        }
+        const existing = skills[idx]
+        const captured = NetworkCaptureTool.requests.map((r) => ({
+          method: r.method,
+          url: r.url,
+          headers: r.requestHeaders,
+          status: r.status,
+          resourceType: r.contentType?.includes('json') ? 'xhr' : undefined,
+        }))
+        const compiled = await compileRecordedSkill({
+          name: existing.name,
+          description: existing.description,
+          startUrl: existing.startUrl,
+          steps: existing.steps,
+          capturedRequests: captured,
+          apiKey: context?.apiKey,
+          baseUrl: context?.baseUrl,
+        })
+        skills[idx] = {
+          ...existing,
+          updatedAt: Date.now(),
+          apiEndpoints: compiled.spec.apiSteps.map((a) => `${a.method} ${a.urlTemplate}`),
+          hybridSpec: compiled.spec,
+          compiledSkillMd: compiled.skillMd,
+        }
+        await saveSkills(skills)
+        return {
+          toolCallId: toolCall.id,
+          toolName: 'skill_record',
+          content: `✅ 技能「${existing.name}」已编译为三级混合自愈技能（参数 ${compiled.spec.params.length} 个 · API 快路径 ${compiled.spec.apiSteps.length} 条）。\n\n\`\`\`markdown\n${compiled.skillMd}\n\`\`\``,
+          success: true,
         }
       }
 

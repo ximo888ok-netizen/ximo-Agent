@@ -4,7 +4,8 @@
 
 import { ipcMain } from 'electron'
 import type { ScheduleDraft } from '@shared/agent-schedule'
-import type { AgentDefinition } from '@shared/agent-definition'
+import type { AgentComputerUseMode, AgentDefinition, AgentExecutionTarget, AgentMode } from '@shared/agent-definition'
+import type { TeamRunDraft } from '@main/AgentSystem/TeamOrchestrator'
 
 export function registerAgentTaskHandlers(): void {
   // ---------- Agent 定时任务 ----------
@@ -69,13 +70,51 @@ export function registerAgentTaskHandlers(): void {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
     return { success: true, instances: await agentSystemStore.listInstances() }
   })
-  ipcMain.handle('agent-system:instances:start', async (_event, draft: { agentId?: string; task: string }) => {
+  ipcMain.handle('agent-system:instances:start', async (
+    _event,
+    draft: {
+      agentId?: string
+      task: string
+      mode?: AgentMode
+      workspacePath?: string
+      executionTarget?: AgentExecutionTarget
+      computerUseMode?: AgentComputerUseMode
+    },
+  ) => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
     return agentSystemStore.startInstance(draft)
   })
   ipcMain.handle('agent-system:instances:stop', async (_event, id: string) => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
     return agentSystemStore.stopInstance(id)
+  })
+  ipcMain.handle('agent-system:instances:approve', async (_event, instanceId: string, reqId: string, allow: boolean) => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.respondApproval(String(instanceId), String(reqId), !!allow)
+  })
+  ipcMain.handle('agent-system:webhook:info', async () => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.getWebhookInfo()
+  })
+  ipcMain.handle('agent-system:webhook:rotate', async () => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.rotateWebhookToken()
+  })
+  ipcMain.handle('agent-system:team:start', async (_event, draft: TeamRunDraft) => {
+    const { teamOrchestrator } = await import('@main/AgentSystem/TeamOrchestrator')
+    return teamOrchestrator.startTeamRun(draft, false)
+  })
+  ipcMain.handle('agent-system:team:list', async () => {
+    const { teamOrchestrator } = await import('@main/AgentSystem/TeamOrchestrator')
+    return { success: true, runs: teamOrchestrator.listRuns() }
+  })
+  ipcMain.handle('agent-system:worktree:resolve', async (_event, instanceId: string, action: 'merge' | 'discard') => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.resolveWorktree(String(instanceId), action === 'merge' ? 'merge' : 'discard')
+  })
+  ipcMain.handle('agent-system:im:test', async (_event, cfg: { enabled: boolean; platform: 'feishu' | 'dingtalk' | 'wecom'; webhookUrl: string; secret?: string }) => {
+    const { testImBridge } = await import('@main/AgentSystem/im-bridge')
+    return testImBridge(cfg)
   })
 
   // ---------- 工作分摊（AssistWatcher — 感知用户电脑 → 弹窗征求 → 后台分摊） ----------

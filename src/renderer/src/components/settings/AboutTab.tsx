@@ -117,13 +117,13 @@ export function AboutTab(): React.ReactElement {
   return (
     <div className="space-y-5">
       {/* 应用信息 */}
-      <div className="flex items-center gap-4 rounded-panel border border-border bg-bg-elevated p-5">
-        <div className="accent-tile flex h-14 w-14 items-center justify-center rounded-panel shadow-lg shadow-accent/20">
-          <Cpu size={32} className="text-white" />
+      <div className="flex items-center gap-4 rounded-panel border border-border-subtle bg-bg-surface-soft p-5">
+        <div className="flex h-12 w-12 items-center justify-center rounded-panel border border-accent/25 bg-accent/10 text-accent">
+          <Cpu size={24} />
         </div>
         <div>
-          <h3 className="text-lg font-bold text-text-primary">XimoAgent</h3>
-          <p className="text-sm text-text-secondary">DeepSeek-V4 全能 Agent 工作台</p>
+          <h3 className="text-base font-semibold text-text-primary">XimoAgent</h3>
+          <p className="text-sm text-text-secondary">DeepSeek-V4.1 全能 Agent 工作台</p>
           <p className="mt-0.5 text-xs text-text-muted">版本 {appVersion} · MIT License</p>
         </div>
       </div>
@@ -156,7 +156,7 @@ export function AboutTab(): React.ReactElement {
               </span>
             </div>
             {updateInfo.switchMessage && (
-              <p className="mb-1.5 text-xs text-yellow-400">{updateInfo.switchMessage}</p>
+              <p className="mb-1.5 text-xs text-state-warning">{updateInfo.switchMessage}</p>
             )}
             <div className="h-2 w-full rounded-full bg-bg-base overflow-hidden mb-1.5">
               <div

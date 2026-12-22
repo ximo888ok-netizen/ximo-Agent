@@ -91,9 +91,9 @@ export function DesignLayout(): React.ReactElement {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <script src="https://cdn.tailwindcss.com"><\/script>
-  <style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0f172a;color:#e2e8f0;}</style>
+  <style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}</style>
 </head>
-<body class="dark p-8 min-h-screen">
+<body class="dark bg-slate-950 text-slate-200 p-8 min-h-screen">
   ${latestHtml}
 </body>
 </html>`
@@ -162,30 +162,30 @@ function ChatHeader({ mode, title, onPreview, onExport, hasContent }: { mode: Mo
   const model = useStore((s) => s.settings?.model)
   const config = MODE_CONFIGS[mode]
   return (
-    <div className="flex items-center justify-between border-b border-border-subtle glass-bar px-5 py-2 shrink-0">
-      <div className="flex items-center gap-2 no-drag">
-        <Icon name={config.icon} size={16} className="text-accent" />
-        <span className="text-sm font-medium text-text-secondary">{config.name}</span>
-        {title && <><span className="text-text-muted">·</span><span className="text-sm text-text-primary">{title}</span></>}
+    <div className="flex h-11 shrink-0 items-center justify-between border-b border-border-subtle bg-bg-surface px-5">
+      <div className="flex min-w-0 items-center gap-2 no-drag">
+        <Icon name={config.icon} size={15} className="shrink-0 text-accent" />
+        <span className="text-[13px] font-medium text-text-secondary">{config.name}</span>
+        {title && <><span className="text-text-quaternary">/</span><span className="truncate text-[13px] font-medium text-text-primary">{title}</span></>}
       </div>
-      <div className="flex items-center gap-2 no-drag">
+      <div className="flex shrink-0 items-center gap-2 no-drag">
         {hasContent && (
           <>
             <button
               onClick={onPreview}
-              className="chip flex items-center gap-1 px-3 py-1 text-caption text-accent border-accent/25 bg-accent/10 hover:bg-accent/15 transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast hover:scale-105 active:scale-95"
+              className="flex items-center gap-1 rounded-control border border-accent/25 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/15"
             >
               预览
             </button>
             <button
               onClick={onExport}
-              className="btn-ghost rounded-card px-3 py-1 text-caption"
+              className="btn-ghost rounded-control px-2.5 py-1 text-xs font-medium"
             >
               导出
             </button>
           </>
         )}
-        {thinkingMode !== undefined && model && <span className="chip px-2 py-0.5 text-caption text-text-muted">{thinkingMode ? '思考' : '快速'} · {getModelShortLabel(model)}</span>}
+        {thinkingMode !== undefined && model && <span className="rounded-control border border-border-subtle bg-bg-surface-soft px-2.5 py-1 font-mono text-caption tabular-nums text-text-muted">{thinkingMode ? '思考' : '快速'} · {getModelShortLabel(model)}</span>}
       </div>
     </div>
   )

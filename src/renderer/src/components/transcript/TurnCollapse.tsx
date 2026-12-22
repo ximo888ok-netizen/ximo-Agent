@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { Check, ChevronRight } from 'lucide-react'
 import type { TranscriptItem, ToolItem, AssistantItem, LiveStream } from '@renderer/lib/transcriptTypes'
 import { isCreationGroupableTool, isReadOnlyTool, toolGroupKind, type ToolGroupKind } from '@renderer/lib/transcriptTypes'
 import { ToolCard, ToolGroup, ReadOnlyBatch } from './ToolCard'
@@ -37,12 +37,18 @@ export function TurnCollapse({ items, durationMs, turnActive = false, turnStartA
   const prevRunning = useRef(false)
 
   const displayItems = useMemo(() => {
+    const seenToolIds = new Set<string>()
     return items.filter((it) => {
-      if (it.kind === 'assistant') return Boolean(it.reasoning || (live?.id === it.id && live.reasoning))
+      if (it.kind === 'assistant') {
+        return Boolean(it.reasoning || (!it.liveTextOnly && live?.id === it.id && live.reasoning))
+      }
       if (it.kind === 'phase') return true
       if (it.kind === 'notice') return true
       if (it.kind !== 'tool') return false
       if (it.name === 'todo_write' || it.name === 'exit_plan_mode') return false
+      // 防止同一 toolCallId 在流式/持久化切换瞬间出现重复行
+      if (it.id && seenToolIds.has(it.id)) return false
+      if (it.id) seenToolIds.add(it.id)
       return true
     })
   }, [items, live?.id, live?.reasoning])
@@ -102,12 +108,21 @@ export function TurnCollapse({ items, durationMs, turnActive = false, turnStartA
 
   const flushRO = (): void => {
     if (roBatch.length === 0) return
-    body.push(<ReadOnlyBatch key={`rob-${roBatch[0].id}`} items={[...roBatch]} />)
+    if (roBatch.length === 1) {
+      body.push(<ToolCard key={roBatch[0].id} item={roBatch[0]} />)
+    } else {
+      body.push(<ReadOnlyBatch key={`rob-${roBatch[0].id}`} items={[...roBatch]} />)
+    }
     roBatch.length = 0
   }
   const flushToolBatch = (): void => {
     if (!toolBatchKind || toolBatch.length === 0) return
-    body.push(<ToolGroup key={`tg-${toolBatch[0].id}`} kind={toolBatchKind} items={[...toolBatch]} />)
+    // 单次工具直接平铺展示，不再强行多包一层「探索 1 / 修改 1」折叠壳
+    if (toolBatch.length === 1) {
+      body.push(<ToolCard key={toolBatch[0].id} item={toolBatch[0]} />)
+    } else {
+      body.push(<ToolGroup key={`tg-${toolBatch[0].id}`} kind={toolBatchKind} items={[...toolBatch]} />)
+    }
     toolBatch.length = 0
     toolBatchKind = null
   }
@@ -147,11 +162,15 @@ export function TurnCollapse({ items, durationMs, turnActive = false, turnStartA
         onClick={() => { userOverridden.current = true; setOpen((v) => !v) }}
         aria-expanded={open}
       >
-        {hasRunningWork && <span className="turn-collapse__live" aria-hidden />}
+        {hasRunningWork ? (
+          <span className="turn-collapse__live" aria-hidden />
+        ) : (
+          <Check size={12} className="turn-collapse__done-icon" aria-hidden />
+        )}
         <span className="turn-collapse__label">{label}</span>
-        <ChevronRight size={13} className={`turn-collapse__chevron${open ? ' turn-collapse__chevron--open' : ''}`} />
+        <ChevronRight size={12} className={`turn-collapse__chevron${open ? ' turn-collapse__chevron--open' : ''}`} />
       </button>
-      <div className="turn-collapse__body">{body}</div>
+      <div className={`turn-collapse__body op-track${hasRunningWork ? ' op-track--active' : ''}`}>{body}</div>
     </div>
   )
 }
@@ -165,9 +184,9 @@ export function TurnCollapse({ items, durationMs, turnActive = false, turnStartA
  * 折叠由外层的 TurnCollapse 统一负责，单条推理不需要再自成一节。
  */
 export function InlineReasoning({ item, live }: { item: AssistantItem; live?: LiveStream }): React.ReactElement | null {
-  const reasoning = (live && live.id === item.id ? live.reasoning : item.reasoning)?.trim()
+  const reasoning = (!item.liveTextOnly && live && live.id === item.id ? live.reasoning : item.reasoning)?.trim()
   if (!reasoning) return null
-  const running = live?.id === item.id
+  const running = !item.liveTextOnly && live?.id === item.id
     ? !live.reasoningComplete
     : Boolean(item.streaming && !item.reasoningComplete)
 

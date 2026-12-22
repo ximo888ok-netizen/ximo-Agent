@@ -36,12 +36,12 @@ export function CapturePanel({ requests, isRecording, onClear, onClose }: Captur
           requests.slice(-30).reverse().map((req) => (
             <div key={req.id} className="border-b border-border-subtle-soft px-2 py-1 text-caption">
               <div className="flex items-center gap-1.5">
-                <span className={`shrink-0 rounded-control px-1 py-0.5 text-caption font-bold ${
-                  req.method === 'GET' ? 'bg-blue-500/15 text-blue-400' :
+                <span className={`shrink-0 rounded-control px-1.5 py-0.5 font-mono text-caption font-semibold ${
+                  req.method === 'GET' ? 'bg-state-info/15 text-state-info' :
                   req.method === 'POST' ? 'bg-state-success/15 text-state-success' :
                   req.method === 'PUT' ? 'bg-state-warning/15 text-state-warning' :
                   req.method === 'DELETE' ? 'bg-state-error/15 text-state-error' :
-                  'bg-gray-500/15 text-gray-400'
+                  'bg-bg-hover text-text-muted'
                 }`}>
                   {req.method}
                 </span>

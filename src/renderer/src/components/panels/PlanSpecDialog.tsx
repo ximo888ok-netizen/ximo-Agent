@@ -96,7 +96,7 @@ export function PlanSpecDialog(): React.ReactElement | null {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
       onClick={handleClose}
     >
       <div
@@ -104,31 +104,31 @@ export function PlanSpecDialog(): React.ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className={`flex h-9 w-9 items-center justify-center rounded-panel shadow-lg ${
+            <div className={`flex h-9 w-9 items-center justify-center rounded-card border ${
               isAsk
-                ? 'bg-gradient-to-br from-blue-500 to-blue-600 shadow-blue-500/20'
-                : 'bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-emerald-500/20'
+                ? 'border-accent/25 bg-accent/10 text-accent'
+                : 'border-state-success/25 bg-state-success/10 text-state-success'
             }`}>
-              {isAsk ? <HelpCircle size={16} className="text-white" /> : <FileCheck size={16} className="text-white" />}
+              {isAsk ? <HelpCircle size={17} /> : <FileCheck size={17} />}
             </div>
             <div>
-              <h2 className="text-base font-semibold text-text-primary">{request.title}</h2>
-              <p className="text-xs text-text-muted">
+              <h2 className="text-[15px] font-semibold text-text-primary">{request.title}</h2>
+              <p className="mt-0.5 text-xs text-text-muted">
                 {isAsk ? 'Agent 需要你的回答才能继续' : '请审核以下规范文档，确认后 Agent 将严格执行'}
               </p>
             </div>
           </div>
-          <button onClick={handleClose} aria-label="关闭" className="icon-btn rounded-card p-1.5">
+          <button type="button" onClick={handleClose} aria-label="关闭" className="icon-btn rounded-control p-1.5">
             <X size={16} />
           </button>
         </div>
 
         {/* 内容区 */}
-        <div className="flex min-h-0 flex-1 flex-col px-5 py-4 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-4">
           {/* ── 问题正文 / 规范文档 ── */}
-          <div className="max-h-[40vh] overflow-y-auto rounded-panel border border-border bg-bg-input px-4 py-3">
+          <div className="max-h-[40vh] overflow-y-auto rounded-card border border-border-subtle bg-bg-surface-soft px-4 py-3.5">
             <pre className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary" style={{ fontFamily: 'inherit' }}>
               {isChoice ? parsed!.body || request.content : request.content}
             </pre>
@@ -136,24 +136,25 @@ export function PlanSpecDialog(): React.ReactElement | null {
 
           {/* ── 选择题选项卡片 ── */}
           {isChoice && parsed!.kind === 'choice' && (
-            <div className="mt-3 space-y-2">
+            <div className="mt-3.5 space-y-2">
               {parsed!.options.map((opt, i) => (
                 <button
+                  type="button"
                   key={i}
                   onClick={() => setSelectedOption(i)}
-                  className={`flex w-full items-start gap-3 rounded-panel border px-4 py-2 text-left text-sm transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast ${
+                  className={`flex w-full items-start gap-3 rounded-card border px-4 py-2.5 text-left text-sm transition-colors duration-fast ${
                     selectedOption === i
-                      ? 'border-accent bg-accent/10 text-text-primary shadow-glow'
-                      : 'border-border bg-bg-input text-text-secondary hover:border-accent/30 hover:bg-accent/5'
+                      ? 'border-accent/45 bg-accent/10 text-text-primary'
+                      : 'border-border-subtle bg-bg-surface-soft text-text-secondary hover:border-border-DEFAULT hover:bg-bg-surface'
                   }`}
                 >
-                  <div className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
-                    selectedOption === i ? 'border-accent bg-accent' : 'border-border-subtle'
+                  <div className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    selectedOption === i ? 'border-accent bg-accent' : 'border-border-DEFAULT bg-bg-surface'
                   }`}>
-                    {selectedOption === i && <Check size={13} className="text-white" />}
+                    {selectedOption === i && <Check size={11} className="text-white" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <span className="font-mono text-accent mr-1.5">{opt.label}.</span>
+                    <span className="mr-1.5 font-mono font-medium text-accent">{opt.label}.</span>
                     <span>{opt.text}</span>
                   </div>
                 </button>
@@ -163,17 +164,19 @@ export function PlanSpecDialog(): React.ReactElement | null {
 
           {/* ── 确认题：接受/拒绝按钮 ── */}
           {isConfirm && (
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="mt-3.5 grid grid-cols-2 gap-3">
               <button
+                type="button"
                 onClick={handleAccept}
-                className="flex items-center justify-center gap-2 rounded-panel border-2 border-state-success/30 bg-state-success/10 px-4 py-3 text-sm font-medium text-state-success transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast hover:border-state-success/50 hover:bg-state-success/15 active:scale-[0.98]"
+                className="flex items-center justify-center gap-2 rounded-card border border-state-success/30 bg-state-success/10 px-4 py-3 text-sm font-medium text-state-success transition-colors duration-fast hover:border-state-success/45 hover:bg-state-success/15 active:scale-[0.98]"
               >
                 <CheckCircle2 size={16} />
                 接受方案
               </button>
               <button
+                type="button"
                 onClick={handleDecline}
-                className="flex items-center justify-center gap-2 rounded-panel border-2 border-state-error/30 bg-state-error/10 px-4 py-3 text-sm font-medium text-state-error transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-fast hover:border-state-error/50 hover:bg-state-error/15 active:scale-[0.98]"
+                className="flex items-center justify-center gap-2 rounded-card border border-state-error/30 bg-state-error/10 px-4 py-3 text-sm font-medium text-state-error transition-colors duration-fast hover:border-state-error/45 hover:bg-state-error/15 active:scale-[0.98]"
               >
                 <XCircle size={16} />
                 拒绝方案
@@ -218,20 +221,22 @@ export function PlanSpecDialog(): React.ReactElement | null {
         </div>
 
         {/* 底部操作栏 */}
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-border-subtle px-6 py-3.5">
           {isChoice ? (
             <>
               <button
+                type="button"
                 onClick={handleClose}
-                className="flex items-center gap-1.5 rounded-card border border-border bg-bg-hover px-4 py-2 text-xs font-medium text-text-secondary transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-state-error/10 hover:text-state-error hover:border-state-error/30 active:scale-95"
+                className="btn-ghost flex items-center gap-1.5 rounded-card px-4 py-2 text-xs font-medium"
               >
                 <XCircle size={13} />
                 跳过
               </button>
               <button
+                type="button"
                 onClick={handleChoiceSubmit}
                 disabled={selectedOption === null}
-                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Check size={13} />
                 确认选择
@@ -239,8 +244,9 @@ export function PlanSpecDialog(): React.ReactElement | null {
             </>
           ) : isConfirm ? (
             <button
+              type="button"
               onClick={handleClose}
-              className="flex items-center gap-1.5 rounded-card border border-border bg-bg-hover px-4 py-2 text-xs font-medium text-text-secondary transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-bg-hover-soft active:scale-95"
+              className="btn-ghost flex items-center gap-1.5 rounded-card px-4 py-2 text-xs font-medium"
             >
               <X size={13} />
               关闭
@@ -248,16 +254,18 @@ export function PlanSpecDialog(): React.ReactElement | null {
           ) : isAsk ? (
             <>
               <button
+                type="button"
                 onClick={handleReject}
-                className="flex items-center gap-1.5 rounded-card border border-border bg-bg-hover px-4 py-2 text-xs font-medium text-text-secondary transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-state-error/10 hover:text-state-error hover:border-state-error/30 active:scale-95"
+                className="btn-ghost flex items-center gap-1.5 rounded-card px-4 py-2 text-xs font-medium"
               >
                 <XCircle size={13} />
                 跳过此问题
               </button>
               <button
+                type="button"
                 onClick={handleConfirm}
                 disabled={!response.trim()}
-                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Check size={13} />
                 发送回答
@@ -266,15 +274,17 @@ export function PlanSpecDialog(): React.ReactElement | null {
           ) : (
             <>
               <button
+                type="button"
                 onClick={handleReject}
-                className="flex items-center gap-1.5 rounded-card border border-border bg-bg-hover px-4 py-2 text-xs font-medium text-text-secondary transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] hover:bg-state-error/10 hover:text-state-error hover:border-state-error/30 active:scale-95"
+                className="btn-ghost flex items-center gap-1.5 rounded-card px-4 py-2 text-xs font-medium"
               >
                 <XCircle size={13} />
                 打回修改
               </button>
               <button
+                type="button"
                 onClick={handleConfirm}
-                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] active:scale-95"
+                className="btn-liquid flex items-center gap-1.5 rounded-card px-5 py-2 text-xs font-semibold"
               >
                 <Check size={13} />
                 确认执行

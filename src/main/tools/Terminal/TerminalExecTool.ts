@@ -1,6 +1,32 @@
 import { spawn, type ChildProcess } from 'child_process'
+import { existsSync, statSync } from 'fs'
+import { join, resolve as resolvePath } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
+
+/** 可靠解析 Windows PowerShell / taskkill 绝对路径，避免 Electron 继承精简 PATH 时报 spawn ENOENT */
+function resolveWindowsExecutable(candidates: string[], fallback: string): string {
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p
+  }
+  return fallback
+}
+
+function getWindowsShellPath(): string {
+  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+  return resolveWindowsExecutable(
+    [
+      join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'),
+    ],
+    'powershell.exe'
+  )
+}
+
+function getTaskkillPath(): string {
+  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+  return resolveWindowsExecutable([join(sysRoot, 'System32', 'taskkill.exe')], 'taskkill')
+}
 
 /**
  * CommandWhitelist — 安全命令白名单
@@ -10,19 +36,24 @@ export class CommandWhitelist {
   // 允许的命令前缀（非完整命令，只是前缀匹配）
   private static allowedPrefixes = [
     'node', 'npm', 'npx', 'yarn', 'pnpm', 'bun',
-    'python', 'python3', 'pip', 'pip3',
+    'python', 'python3', 'pip', 'pip3', 'uv', 'pytest',
     'go', 'cargo', 'rustc', 'rustup',
     'java', 'javac', 'mvn', 'gradle',
-    'git', 'docker', 'kubectl', 'helm',
+    'git', 'gh', 'docker', 'kubectl', 'helm', 'make', 'cmake', 'wsl',
     'ls', 'dir', 'cat', 'head', 'tail', 'echo', 'pwd', 'cd',
-    'type', 'whoami', 'hostname', 'date', 'time',
+    'type', 'whoami', 'hostname', 'date', 'time', 'where', 'which', 'findstr', 'tree', 'rg', 'fd', 'chcp',
     'mkdir', 'touch', 'cp', 'mv', 'rm', 'rmdir',
     'find', 'grep', 'sort', 'wc', 'uniq',
-    'curl', 'wget', 'ping',
+    'curl', 'wget', 'ping', 'netstat', 'ipconfig', 'tasklist', 'systeminfo',
     'chmod', 'chown',
     'tsc', 'eslint', 'prettier', 'jest', 'vitest', 'tsx',
     'dotnet', 'msbuild',
-    'powershell', 'pwsh',
+    'powershell', 'pwsh', 'cmd',
+    // 安全只读/常规 PowerShell cmdlet（破坏性操作由 blockedPatterns 拦截）
+    'get-childitem', 'get-content', 'get-psdrive', 'test-path', 'select-string',
+    'get-item', 'get-itemproperty', 'get-location', 'set-location', 'measure-object',
+    'get-process', 'get-service', 'where-object', 'select-object', 'sort-object',
+    'format-table', 'format-list', 'new-item', 'copy-item', 'move-item', 'out-string',
   ]
 
   // 禁止的命令模式
@@ -66,6 +97,10 @@ export class CommandWhitelist {
     /\b__import__\b/i,                // Python 危险导入
     /\bos\.system\s*\(/i,             // Python os.system 调用
     /\bsubprocess\.call\s*\(\s*['"]sh/i,  // Python subprocess 调用 shell
+    // PowerShell 破坏性命令拦截
+    /\bremove-item\b.*(-recurse|-r)\b.*(\b[a-z]:\\?\s*$|~|\/\s*$|\.\.?\\?\s*$)/i,
+    /\b(format-volume|clear-disk|stop-computer|restart-computer)\b/i,
+    /\b(invoke-webrequest|irm|iwr|curl|wget)\b.*\|\s*(invoke-expression|iex)\b/i,
   ]
 
   static async isAllowed(command: string): Promise<{ allowed: boolean; reason?: string }> {
@@ -78,8 +113,15 @@ export class CommandWhitelist {
       }
     }
 
-    // 检查白名单前缀
-    const firstWord = trimmed.split(/\s+/)[0].toLowerCase()
+    // 跳过前置环境变量赋值（如 NODE_ENV=test npm test），提取实际命令名
+    const tokens = trimmed.split(/\s+/)
+    let cmdToken = ''
+    for (const tok of tokens) {
+      if (/^[A-Za-z_]\w*=\S*$/.test(tok)) continue
+      cmdToken = tok
+      break
+    }
+    const firstWord = cmdToken.replace(/^['"]|['"]$/g, '').toLowerCase()
     if (!firstWord) {
       return { allowed: false, reason: '空命令' }
     }
@@ -163,12 +205,22 @@ export class TerminalExecTool implements Tool {
       return this.error(toolCall.id, `${check.reason}\n\n命令已拦截。如需执行此命令，请联系管理员或手动在终端执行。`)
     }
 
+    // 启动前校验 cwd 是否存在，避免 Windows spawn 抛出误导性的 "spawn powershell.exe ENOENT"
+    const resolvedCwd = resolvePath(cwd)
+    try {
+      if (!existsSync(resolvedCwd) || !statSync(resolvedCwd).isDirectory()) {
+        return this.error(toolCall.id, `工作目录不存在或不是目录：${resolvedCwd}`)
+      }
+    } catch {
+      return this.error(toolCall.id, `无法访问工作目录：${resolvedCwd}`)
+    }
+
     onChunk?.({ toolStatus: 'calling', toolName: 'terminal_exec' })
 
     return new Promise<ToolResult>((resolve) => {
       const startTime = Date.now()
       const isWin = process.platform === 'win32'
-      const shell = isWin ? 'powershell.exe' : '/bin/bash'
+      const shell = isWin ? getWindowsShellPath() : '/bin/bash'
       // Windows: 强制 UTF-8 输出编码，避免 GBK 乱码
       const encodingPrefix = isWin
         ? 'chcp 65001 > $null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; '
@@ -176,7 +228,7 @@ export class TerminalExecTool implements Tool {
       const shellArgs = isWin ? ['-NoProfile', '-Command', encodingPrefix + command] : ['-c', command]
 
       const child: ChildProcess = spawn(shell, shellArgs, {
-        cwd,
+        cwd: resolvedCwd,
         windowsHide: true,
         env: {
           ...process.env,
@@ -192,12 +244,24 @@ export class TerminalExecTool implements Tool {
       let stderr = ''
       let finished = false
       let streamDirty = false
+      let abortGraceTimer: ReturnType<typeof setTimeout> | null = null
+      let timeoutGraceTimer: ReturnType<typeof setTimeout> | null = null
+
+      const killTree = (): void => {
+        child.kill('SIGTERM')
+        if (process.platform === 'win32' && child.pid) {
+          const killer = spawn(getTaskkillPath(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+          killer.on('error', () => { /* 忽略 taskkill 异常防止未捕获崩溃 */ })
+        }
+      }
 
       const finish = (result: ToolResult): void => {
         if (finished) return
         finished = true
         clearInterval(streamInterval)
         clearTimeout(timeoutHandle)
+        if (abortGraceTimer) clearTimeout(abortGraceTimer)
+        if (timeoutGraceTimer) clearTimeout(timeoutGraceTimer)
         if (signal) signal.removeEventListener('abort', onAbort)
         resolve(result)
       }
@@ -226,15 +290,9 @@ export class TerminalExecTool implements Tool {
 
       const onAbort = (): void => {
         if (finished) return
-        child.kill('SIGTERM')
-        if (process.platform === 'win32' && child.pid) {
-          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-        }
-        // 兑底：若 SIGTERM 后子进程仍不退出（close 事件不触发），5s 后强制完成，避免 Promise 永不 resolve
-        setTimeout(() => {
-          if (!finished) {
-            finish(this.error(toolCall.id, '命令已被取消'))
-          }
+        killTree()
+        abortGraceTimer = setTimeout(() => {
+          if (!finished) finish(this.error(toolCall.id, '命令已被取消'))
         }, 5_000)
       }
 
@@ -286,12 +344,8 @@ export class TerminalExecTool implements Tool {
       // 超时处理
       const timeoutHandle = setTimeout(() => {
         if (!finished) {
-          child.kill('SIGTERM')
-          if (process.platform === 'win32' && child.pid) {
-            spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-          }
-          // 兑底：若 SIGTERM 后子进程仍不退出（close 事件不触发），5s 后强制完成，避免 Promise 永不 resolve
-          setTimeout(() => {
+          killTree()
+          timeoutGraceTimer = setTimeout(() => {
             if (!finished) {
               finish({
                 toolCallId: toolCall.id,
@@ -299,7 +353,7 @@ export class TerminalExecTool implements Tool {
                 content: `\`\`\`\n> ${command}\n\n**状态**: 执行超时（${timeout}s），进程未正常退出，已强制终止`,
                 success: false,
                 displayType: 'code',
-                metadata: { command, cwd, exitCode: null, duration: ((Date.now() - startTime) / 1000).toFixed(1), killed: true },
+                metadata: { command, cwd: resolvedCwd, exitCode: null, duration: ((Date.now() - startTime) / 1000).toFixed(1), killed: true },
                 requiresConfirmation: true,
                 confirmationMessage: `即将执行命令：${command}`
               })

@@ -89,7 +89,13 @@ export class GitTool implements Tool {
             lines.push(`**未跟踪 (${status.not_added.length})：**`)
             status.not_added.forEach((f) => lines.push(`  ❓ ${f}`))
           }
-          if (status.staged.length === 0 && status.modified.length === 0 && status.created.length === 0) {
+          if (
+            status.staged.length === 0 &&
+            status.modified.length === 0 &&
+            status.created.length === 0 &&
+            status.deleted.length === 0 &&
+            status.not_added.length === 0
+          ) {
             lines.push('工作区干净，无待提交的更改。')
           }
           content = lines.join('\n')
@@ -109,7 +115,8 @@ export class GitTool implements Tool {
         }
 
         case 'log': {
-          const n = parseInt(args) || 10
+          const parsedN = parseInt(args.replace(/^-n\s*/i, '').trim(), 10)
+          const n = Number.isFinite(parsedN) && parsedN > 0 ? parsedN : 10
           const log = await git.log({ n: Math.min(n, 50) })
           const lines = ['## 📜 Git Log', '']
           log.all.forEach((c) => {
@@ -146,9 +153,10 @@ export class GitTool implements Tool {
             })
             content = lines.join('\n')
           } else if (args.startsWith('-d ') || args.startsWith('-D ')) {
+            const force = args.startsWith('-D ')
             const branchName = args.slice(3).trim()
-            await git.deleteLocalBranch(branchName)
-            content = `已删除本地分支：${branchName}`
+            await git.deleteLocalBranch(branchName, force)
+            content = `已${force ? '强制' : ''}删除本地分支：${branchName}`
           } else {
             content = `请使用 branch 列出所有分支，或使用 -d <分支名> 删除分支。创建分支请使用 checkout -b`
           }

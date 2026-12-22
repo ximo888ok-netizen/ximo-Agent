@@ -183,9 +183,11 @@ export function useAppEffects(loaded: boolean): void {
     const bg = settings?.backgroundImage
 
     if (!bg || bg.type === 'none' || !bg.path) {
+      document.documentElement.classList.remove('has-wallpaper')
       if (layer) layer.remove()
       return
     }
+    document.documentElement.classList.add('has-wallpaper')
 
     if (!layer) {
       layer = document.createElement('div')

@@ -53,6 +53,7 @@ import { registerDataHandlers } from '../../src/main/ipc/data-handlers'
 import { registerNetworkHandlers } from '../../src/main/ipc/network-handlers'
 import { registerUpdateHandlers } from '../../src/main/ipc/update-handlers'
 import { registerVoiceHandlers } from '../../src/main/voice/voice-ipc'
+import { registerInnovationHandlers } from '../../src/main/ipc/innovation-handlers'
 
 // 注册器函数体内动态 import 的模块引用了 electron-updater（update-handlers），统一打桩
 vi.mock('electron-updater', () => ({ autoUpdater: { on: vi.fn(), checkForUpdates: vi.fn(), quitAndInstall: vi.fn() } }))
@@ -67,7 +68,12 @@ beforeAll(() => {
   registerNetworkHandlers()
   registerUpdateHandlers()
   registerVoiceHandlers()
-  return import('../../src/main/tools/Browser/WebviewBridge')
+  registerInnovationHandlers()
+  return Promise.all([
+    import('../../src/main/tools/Browser/WebviewBridge'),
+    import('../../src/main/AgentSystemStore'),
+    import('../../src/main/ComputerHistory/history-store'),
+  ]).then(() => undefined)
 })
 
 function walkTs(dir: string): string[] {

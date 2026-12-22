@@ -22,6 +22,7 @@ import { WSL_INIT_SCRIPT, deployInitScript } from './init-script'
 import { enableWslFeature, firstBootDistro, getLastInstallError, hasDistro, installDistro,
   isVmPlatformEnabled, isVirtualizationAvailable, isWslFeatureEnabled, isWslFunctional, switchToWsl1 } from './bootstrap'
 import * as ops from './desktop-ops'
+import { wslBusBridge, type WslTransportMode } from './wsl-bus-bridge'
 
 /** 引导阶段 — 用于 UI 显示进度 */
 export type SetupStage =
@@ -52,6 +53,8 @@ export interface WorkspaceState {
   setupStage: SetupStage
   /** 引导进度消息 */
   setupMessage: string
+  /** 协议收敛传输层：desktop-bus（统一 agent-hostd WS）或 wsl-cli-fallback */
+  transport?: WslTransportMode
 }
 
 // ---------------------------------------------------------------------------
@@ -68,6 +71,7 @@ class AgentWorkspaceManagerImpl {
     streamAvailable: false,
     setupStage: 'idle',
     setupMessage: '',
+    transport: 'wsl-cli-fallback',
   }
 
   private wslReady = false
@@ -208,6 +212,10 @@ class AgentWorkspaceManagerImpl {
       // 探测 ffmpeg 实时画面流是否就绪（失败则面板回退快照轮询模式）
       this.state.streamAvailable = await ops.waitForStream()
 
+      // 协议收敛：尽力连接 WSL 内的 agent-hostd DesktopBus（未部署时诚实回退 wsl-cli-fallback）
+      await wslBusBridge.ensureConnected()
+      this.state.transport = wslBusBridge.transport
+
       return { ...this.state }
     } catch (e) {
       this.setStage('error', `启动失败: ${(e as Error).message}`)
@@ -224,10 +232,12 @@ class AgentWorkspaceManagerImpl {
       } catch { /* 忽略 */ }
     }
 
+    wslBusBridge.disconnect()
     this.wslReady = false
     this.state.running = false
     this.state.streamAvailable = false
     this.state.lastScreenshot = null
+    this.state.transport = 'wsl-cli-fallback'
     this.lastAlive = false
     this.lastAliveAt = 0
     this.setStage('idle', '')
@@ -236,12 +246,17 @@ class AgentWorkspaceManagerImpl {
 
   /** 获取当前状态 */
   getState(): WorkspaceState {
-    return { ...this.state }
+    return { ...this.state, transport: wslBusBridge.transport }
   }
 
-  /** 截图（含留存元数据）— dataUrl 供 UI 展示，savedPath 是 Windows 侧留存路径（vision_analyze 用） */
+  /** 截图（含留存元数据）— 优先 DesktopBus，不可用时回退 wsl-cli */
   async screenshotWithMeta(): Promise<{ dataUrl: string; savedPath?: string } | null> {
     if (!this.wslReady) return null
+    const viaBus = await wslBusBridge.tryDispatch<{ screenshot?: string; savedPath?: string }>('screen.snapshot')
+    if (viaBus?.ok && viaBus.data?.screenshot) {
+      this.state.lastScreenshot = viaBus.data.screenshot
+      return { dataUrl: viaBus.data.screenshot, savedPath: viaBus.data.savedPath }
+    }
     const shot = await ops.screenshot()
     if (shot) this.state.lastScreenshot = shot.dataUrl
     return shot
@@ -263,33 +278,43 @@ class AgentWorkspaceManagerImpl {
     await this.ensureStreamPromise
   }
 
-  /** 鼠标点击 */
+  /** 鼠标点击（优先 DesktopBus） */
   async click(x: number, y: number, button: 'left' | 'right' | 'middle' = 'left'): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('mouse.click', { x, y, button })
+    if (viaBus) return viaBus.ok
     return ops.click(x, y, button)
   }
 
   /** 双击 */
   async doubleClick(x: number, y: number): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('mouse.double_click', { x, y })
+    if (viaBus) return viaBus.ok
     return ops.doubleClick(x, y)
   }
 
   /** 鼠标移动 */
   async mouseMove(x: number, y: number): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('mouse.move', { x, y })
+    if (viaBus) return viaBus.ok
     return ops.mouseMove(x, y)
   }
 
   /** 按键 */
   async keyPress(keys: string): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('key', { keys })
+    if (viaBus) return viaBus.ok
     return ops.keyPress(keys)
   }
 
   /** 输入文本 */
   async typeText(text: string): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('type', { text })
+    if (viaBus) return viaBus.ok
     return ops.typeText(text)
   }
 
@@ -299,49 +324,73 @@ class AgentWorkspaceManagerImpl {
     return ops.exec(command, timeoutSec, stdin)
   }
 
-  /** 启动应用（可带参数，如 URL/文件路径）— setsid + 三流重定向完全脱离会话，防 GUI 应用占用管道导致调用挂起。
-   *  返回 alive 表示启动后 ~3s 内探测到同名进程；进程名与启动名不同（.desktop 包装）时不据此判死 */
+  /** 启动应用 — 优先 DesktopBus app.launch，未连接时回退 setsid CLI */
   async launchApp(appName: string, args?: string): Promise<{ success: boolean; alive: boolean; error?: string }> {
     if (!this.wslReady) return { success: false, alive: false, error: '工作区未启动' }
+    const viaBus = await wslBusBridge.tryDispatch<{ pid?: number }>('app.launch', {
+      app: appName,
+      ...(args?.trim() ? { args: args.trim().split(/\s+/) } : {}),
+    })
+    if (viaBus) return { success: viaBus.ok, alive: Boolean(viaBus.data?.pid), error: viaBus.error }
     return ops.launchApp(appName, args)
   }
 
-  /** 滚轮滚动 — xdotool 虚拟按键 4/5（纵向）6/7（横向） */
+  /** 滚轮滚动 */
   async scroll(direction: 'up' | 'down' | 'left' | 'right', amount = 3): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('mouse.scroll', { x: -1, y: -1, direction, amount })
+    if (viaBus) return viaBus.ok
     return ops.scroll(direction, amount)
   }
 
-  /** 拖拽 — 按下左键移动到终点后松开（--sync 确保路径逐点完成） */
+  /** 拖拽 */
   async drag(x1: number, y1: number, x2: number, y2: number): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('mouse.drag', { x: x1, y: y1, x2, y2 })
+    if (viaBus) return viaBus.ok
     return ops.drag(x1, y1, x2, y2)
   }
 
-  /** 按下/松开按键 — 与 click 组合实现「按住修饰键再点击」等手势（用完必须 key_up） */
+  /** 按下/松开按键 */
   async keyDown(keys: string): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('key.down', { keys })
+    if (viaBus) return viaBus.ok
     return ops.keyDown(keys)
   }
 
   async keyUp(keys: string): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('key.up', { keys })
+    if (viaBus) return viaBus.ok
     return ops.keyUp(keys)
   }
 
-  /** 读取桌面剪贴板内容（与 paste 动作构成双向通道） */
+  /** 读取桌面剪贴板内容 */
   async clipboardRead(): Promise<string | null> {
     if (!this.wslReady) return null
+    const viaBus = await wslBusBridge.tryDispatch<{ text?: string }>('clipboard.read')
+    if (viaBus) return viaBus.ok ? (viaBus.data?.text || null) : null
     return ops.clipboardRead()
   }
 
-  /** 窗口管理 — 按 id（window_list 取得）或标题子串定位，经 wmctrl 操作 */
+  /** 窗口管理 */
   async windowOp(
     op: 'activate' | 'close' | 'move' | 'resize' | 'minimize' | 'maximize' | 'restore',
     target: { windowId?: string; title?: string },
     geo?: { x?: number; y?: number; w?: number; h?: number }
   ): Promise<{ success: boolean; error?: string }> {
     if (!this.wslReady) return { success: false, error: '工作区未启动' }
+    const viaBus = await wslBusBridge.tryDispatch('window.op', {
+      op,
+      ...(target.windowId ? { window_id: target.windowId } : {}),
+      ...(target.title ? { title: target.title } : {}),
+      ...(geo?.x !== undefined ? { x: geo.x } : {}),
+      ...(geo?.y !== undefined ? { y: geo.y } : {}),
+      ...(geo?.w !== undefined ? { w: geo.w } : {}),
+      ...(geo?.h !== undefined ? { h: geo.h } : {}),
+    })
+    if (viaBus) return { success: viaBus.ok, error: viaBus.error }
     return ops.windowOp(op, target, geo)
   }
 
@@ -382,16 +431,21 @@ class AgentWorkspaceManagerImpl {
     return this.lastAlive
   }
 
-  /** 粘贴文本（经剪贴板）— CJK 直输在部分应用（浏览器）受限，剪贴板粘贴是可靠通道。
-   *  xclip 必须在同一次 exec 内存活到 ctrl+v 完成（它持有选区所有权），因此合并为一条复合命令 */
+  /** 粘贴文本（经剪贴板） */
   async pasteText(text: string): Promise<boolean> {
     if (!this.wslReady) return false
+    const viaBus = await wslBusBridge.tryDispatch('paste', { text })
+    if (viaBus) return viaBus.ok
     return ops.pasteText(text)
   }
 
-  /** 列出桌面窗口 — xdotool 自身即可枚举，无需 wmctrl */
+  /** 列出桌面窗口 */
   async listWindows(): Promise<{ id: string; title: string }[]> {
     if (!this.wslReady) return []
+    const viaBus = await wslBusBridge.tryDispatch<Array<{ id: string; title: string }>>('window.list')
+    if (viaBus?.ok && Array.isArray(viaBus.data)) {
+      return viaBus.data.map((w) => ({ id: w.id, title: w.title }))
+    }
     return ops.listWindows()
   }
 

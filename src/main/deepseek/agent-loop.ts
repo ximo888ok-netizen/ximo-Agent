@@ -1,6 +1,6 @@
 import type { ChatRequest, ToolDefinition, ToolContext } from '@shared/types'
 import { getCheckpointStore } from '@main/CheckpointStore'
-import { callDeepSeekStream } from './api'
+import { callDeepSeekStream, type EphemeralVisualFrame } from './api'
 import { agentConfig } from './context'
 import type { StreamHandlers } from './types'
 import { ContextManager, compactWithSummary } from '@shared/cache'
@@ -10,6 +10,17 @@ import type { PrefixShape } from '@shared/cache/types'
 import { runPlanningPhase, runTaskIntentAnalysis } from './planning-phase'
 import { executeToolCalls } from './tool-execution'
 import { extractKnowledgeFromConversation } from './knowledge-extract'
+import { ComputerUseGuard } from './computer-use-guard'
+import { decideRoundReasoningEffort } from './adaptive-effort'
+import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
+import {
+  buildPersistentAuditPrompt,
+  buildPersistentProtocolPrompt,
+  MAX_PERSISTENT_AUDIT_PASSES,
+  PERSISTENT_MAX_CONTINUATIONS,
+  PERSISTENT_ROUNDS_PER_SEGMENT,
+  shouldTriggerPersistentAudit,
+} from './persistent-loop'
 
 // ---------- Agent Loop：工具调用循环 ----------
 
@@ -34,8 +45,9 @@ export async function agentLoop(
 ): Promise<void> {
   const { onChunk, signal } = handlers
 
-  if (!apiKey) {
-    onChunk({ done: true, error: '未配置 API Key，请前往设置填写你的 DeepSeek API 密钥。' })
+  const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl)
+  if (!apiKey && !isLocalEndpoint) {
+    onChunk({ done: true, error: '未配置 API Key，请前往设置填写你的 API 密钥。' })
     return
   }
 
@@ -96,19 +108,51 @@ export async function agentLoop(
   // B1/B2 四档 compaction + stuck 保护
   const ctxManager = new ContextManager()
 
+  // 长程 Computer Use 停滞保护 + 原生多模态瞬态画面帧 + 自适应思考强度追踪
+  const computerUseGuard = new ComputerUseGuard()
+  let pendingVisualFrame: EphemeralVisualFrame | undefined
+  let lastRoundHadComputerUse = false
+  let anyComputerUseInSession = false
+  let recentFailures = 0
+
   // D2 PrefixShape 哈希诊断
   let lastPrefixShape: PrefixShape | null = null
 
   // 上下文窗口 — 由 chat-handler 按活跃服务商注入 agentConfig（内置 DeepSeek 1M）
   const contextWindow = agentConfig.contextWindow
 
+  // ── 持续模式（Codex Persistent Mode）协议注入 ──
+  const isPersistent = Boolean(request.persistentMode)
+  const persistentStartedAt = Date.now()
+  let persistentAuditPass = 0
+  if (isPersistent) {
+    // 紧接前置 system 消息块插入，避免在 user 消息之后出现 role='system' 触发第三方 OpenAI 兼容端点 400
+    let insertIdx = 0
+    while (insertIdx < messages.length && messages[insertIdx].role === 'system') insertIdx++
+    messages.splice(insertIdx, 0, { role: 'system', content: buildPersistentProtocolPrompt() })
+    onChunk({
+      persistentState: {
+        phase: 'working',
+        pass: 0,
+        maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
+        startedAt: persistentStartedAt,
+        label: '处理中',
+      },
+    })
+  }
+
   // ── 长任务模式续跑参数 ──
-  // 每批次轮次：长任务用 longTaskRoundsPerSegment，普通模式用 maxToolRounds
-  // 最大续跑批次：长任务允许 longTaskMaxContinuations 次自动续跑，普通模式为 0（不续跑）
-  const roundsPerSegment = request.longTask
-    ? agentConfig.longTaskRoundsPerSegment
-    : agentConfig.maxToolRounds
-  const maxContinuations = request.longTask ? agentConfig.longTaskMaxContinuations : 0
+  // 持续模式使用更长自治预算（80 轮 × 16 批），长任务模式次之，普通模式不续跑
+  const roundsPerSegment = isPersistent
+    ? PERSISTENT_ROUNDS_PER_SEGMENT
+    : request.longTask
+      ? agentConfig.longTaskRoundsPerSegment
+      : agentConfig.maxToolRounds
+  const maxContinuations = isPersistent
+    ? PERSISTENT_MAX_CONTINUATIONS
+    : request.longTask
+      ? agentConfig.longTaskMaxContinuations
+      : 0
 
   let round = 0
   let continuationCount = 0
@@ -123,17 +167,45 @@ export async function agentLoop(
 
       round++
 
-      // D2 捕获前缀形状 — 在 API 调用前
-      const systemPrompt = messages.find(m => m.role === 'system')?.content || ''
+      // D2 捕获前缀形状 — 拼接全部前置 system 消息，覆盖 envBlocks 与持续模式协议
+      const systemPrompt = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
       const prefixShape = captureShape(systemPrompt, tools || [], ctxManager.rewriteVersion)
       const prevShape = lastPrefixShape ?? prefixShape
 
-      // 单次 API 调用（caps 透传 — 自定义服务商裁剪 DeepSeek 专属参数）
-      const result = await callDeepSeekStream(
-        apiKey, baseUrl, request.model, messages, tools,
-        request.thinkingMode, request.reasoningEffort, request.temperature,
-        request.maxTokens, handlers, agentConfig.capabilities
-      )
+      // 单次 API 调用（自适应按任务难度与操控阶段调节思考强度 + 同步虚拟光标速度）
+      const frameForRound = pendingVisualFrame
+      pendingVisualFrame = undefined
+      const adaptive = decideRoundReasoningEffort({
+        baseEffort: request.reasoningEffort,
+        thinkingMode: request.thinkingMode,
+        adaptiveEnabled: agentConfig.adaptiveReasoning,
+        taskText: originalTask,
+        round,
+        hasVisualFrame: Boolean(frameForRound),
+        lastRoundHadComputerUse,
+        recentFailures,
+      })
+      computerOverlay.setReasoningProfile(adaptive.effort, adaptive.cursorMs, adaptive.overlayMode)
+      if (lastRoundHadComputerUse || frameForRound) {
+        void computerOverlay.emitAction({
+          actionLabel: adaptive.effort === 'low' ? '极速决策中…' : '深度分析界面…',
+          cursorTag: adaptive.effort === 'low' ? '极速分析' : '深度思考',
+          mode: adaptive.overlayMode,
+        })
+      }
+
+      const result = frameForRound
+        ? await callDeepSeekStream(
+            apiKey, baseUrl, request.model, messages, tools,
+            request.thinkingMode, adaptive.effort, request.temperature,
+            request.maxTokens, handlers, agentConfig.capabilities,
+            frameForRound
+          )
+        : await callDeepSeekStream(
+            apiKey, baseUrl, request.model, messages, tools,
+            request.thinkingMode, adaptive.effort, request.temperature,
+            request.maxTokens, handlers, agentConfig.capabilities
+          )
 
       // D2 诊断对比 — 每轮 API 调用后
       const cacheDiag = compareShape(prevShape, prefixShape, result.usage)
@@ -171,18 +243,61 @@ export async function agentLoop(
 
       // 用户取消 — 不当作正常结束，发送 cancelled 标记
       if (result.finishReason === 'cancelled') {
+        if (anyComputerUseInSession) void computerOverlay.hide()
         onChunk({ done: true, error: '用户已取消任务' })
         return
       }
 
       // 错误处理
       if (result.finishReason === 'error') {
+        if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1200)
         onChunk({ done: true, error: result.error })
         return
       }
 
-      // LLM 直接返回文本（无工具调用） → 结束
+      // LLM 直接返回文本（无工具调用） → 持续模式下先触发自主复核闭环，验证通过后再休眠结束
       if (result.finishReason === 'stop' || result.finishReason === 'length') {
+        if (
+          isPersistent &&
+          result.finishReason === 'stop' &&
+          !signal?.aborted &&
+          shouldTriggerPersistentAudit(result.content, persistentAuditPass)
+        ) {
+          persistentAuditPass++
+          const assistantRec: MutableMessage = { role: 'assistant', content: result.content || '' }
+          if (result.reasoningContent || (request.thinkingMode && adaptive.effort !== 'off')) {
+            assistantRec.reasoning_content = result.reasoningContent ?? ''
+          }
+          messages.push(assistantRec)
+          messages.push({
+            role: 'user',
+            content: buildPersistentAuditPrompt(persistentAuditPass, MAX_PERSISTENT_AUDIT_PASSES, originalTask),
+          })
+          onChunk({
+            persistentState: {
+              phase: 'verifying',
+              pass: persistentAuditPass,
+              maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
+              startedAt: persistentStartedAt,
+              label: `自主复核 ${persistentAuditPass}/${MAX_PERSISTENT_AUDIT_PASSES}`,
+            },
+            toolStatus: 'thinking',
+          })
+          continue
+        }
+
+        if (isPersistent) {
+          onChunk({
+            persistentState: {
+              phase: 'resting',
+              pass: persistentAuditPass,
+              maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
+              startedAt: persistentStartedAt,
+              label: '已验证完成',
+            },
+          })
+        }
+        if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1800)
         onChunk({ done: true })
         // 跨会话知识沉淀 — 后台提取，不阻塞返回（复杂会话才提取，简单问答自动跳过）
         if (round >= 3) {
@@ -193,12 +308,17 @@ export async function agentLoop(
         return
       }
 
-      // LLM 请求调用工具 — 委托给 tool-execution 模块
+      // LLM 请求调用工具 — 委托给 tool-execution 模块（支持冲突安全并行调度 + 长程 Computer Use 保护）
       if (result.finishReason === 'tool_calls' && result.toolCalls.length > 0) {
-        tools = await executeToolCalls({
+        const outcome = await executeToolCalls({
           result, messages, tools, request, handlers, context, sessionId,
-          round, originalTask, supervisionEnabled, apiKey, baseUrl
+          round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard
         })
+        tools = outcome.tools
+        pendingVisualFrame = outcome.latestVisualFrame
+        lastRoundHadComputerUse = Boolean(outcome.hadComputerUse)
+        if (lastRoundHadComputerUse) anyComputerUseInSession = true
+        recentFailures = (outcome.failedCount ?? 0) > 0 ? recentFailures + 1 : 0
         continue
       }
 

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "name": "Ximo-Agent Floating Sheet Studio",
+  "mode": "operate",
+  "seedReference": "seed:da9ee4dbb1f62f1a",
+  "themes": {
+    "light": {
+      "bgChassis": "#eaedf3",
+      "bgBase": "#f6f8fb",
+      "sheetBg": "#ffffff",
+      "bgSurface": "#ffffff",
+      "bgReading": "#ffffff",
+      "border": "#dce1ea",
+      "borderSubtle": "#e6eaf1",
+      "textPrimary": "#11161f",
+      "textSecondary": "#475569",
+      "textMuted": "#64748b",
+      "accentDefault": "#2563eb"
+    },
+    "dark": {
+      "bgChassis": "#07090d",
+      "bgBase": "#0d1117",
+      "sheetBg": "#11151d",
+      "bgSurface": "#171c26",
+      "bgElevated": "#1e2431",
+      "bgReading": "#11151d",
+      "border": "rgba(226, 232, 240, 0.11)",
+      "borderSubtle": "rgba(226, 232, 240, 0.07)",
+      "textPrimary": "#f1f5f9",
+      "textSecondary": "#94a3b8",
+      "textMuted": "#7c8b9e",
+      "accentDefault": "#2563eb"
+    }
+  },
+  "elevation": {
+    "elev1": "0 1px 2px rgba(17, 22, 31, 0.06)",
+    "elev2": "0 2px 6px rgba(17, 22, 31, 0.06), 0 8px 20px -6px rgba(17, 22, 31, 0.08)",
+    "elev3": "0 4px 12px rgba(17, 22, 31, 0.08), 0 14px 32px -10px rgba(17, 22, 31, 0.12)",
+    "elev4": "0 8px 24px rgba(17, 22, 31, 0.12), 0 20px 48px -14px rgba(17, 22, 31, 0.18)"
+  },
+  "motion": {
+    "instant": "120ms",
+    "fast": "180ms",
+    "base": "240ms",
+    "slow": "360ms",
+    "easingDefault": "cubic-bezier(0.25, 1, 0.5, 1)",
+    "easingExpo": "cubic-bezier(0.16, 1, 0.3, 1)"
+  },
+  "signatureMove": "Recessed chassis + 14px floating Workstage Sheet (.workstage-sheet) with top specular highlight, 5-tile compact sidebar dock, and unified composer control instrument"
+}
