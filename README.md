@@ -1,6 +1,6 @@
 # Ximo-Agent
 
-> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.0`  
+> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.1`  
 > 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 原生并行工具与长程 Computer Use · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0 · 110+ 模型品牌 Logo · 254 位 AI 专家  
 > 基于 Electron 33 + React 18 + TypeScript
 
@@ -842,6 +842,16 @@ npm run download-whisper   # 下载本地语音识别模型
 ---
 
 ## 更新日志
+
+### v1.5.1（2026-12-22）
+
+- **持续模式升级**：Codex 极致版确定性门控与证据账本（TODO / 工具报错 / 脏改动未复测 / 项目 Stop Hook）、停滞保护、活体检查点续跑、瞬态网络错误轮次级自愈与 `finish_reason=length` 自动续写。
+- **电脑操控升级**：常驻原生 Rust 桌面引擎桥、常驻 Win32/UIA 工作进程（内存 JPEG 零落盘）、本地 Instant Command 极速旁路、类人贝塞尔光标轨迹与 Canvas 尾迹 Overlay。
+- **终端与 Shell 重构**：Windows 双轨智能 Shell（POSIX：sill / Git Bash / busybox；PowerShell：便携 pwsh7 / 系统 pwsh / PS 5.1）、免转义 stdin 执行、引号感知复合命令白名单、后台进程管理（`terminal_output` / `terminal_kill`）、ripgrep 极速文件搜索。
+- **多会话并发流式**：按会话隔离流式状态与取消，后台会话继续运行，出错时保留 `lastError` 并展示中断原因。
+- **对话事件流**：思考 / 正文 / 工具按真实顺序交错渲染；新增文件 Diff、终端、联网搜索、桌面帧、子 Agent、任务计划等事件卡片与工具耗时/错误态。
+- **自动更新检测**：严格 SemVer 比较、GitHub + Gitee 双源并行、更新日志展示、忽略此版本与下载进度弹窗。
+- **流式容错**：异常 EOF 断流识别、首字 120s / 流中 90s 看门狗（持续模式 180s / 120s）、429/5xx/超时指数退避重试。
 
 ### v1.5.0（2026-12）
 

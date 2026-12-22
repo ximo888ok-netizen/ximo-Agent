@@ -1,14 +1,14 @@
 // ── ToolCard — 单个工具调用卡片 + 同类工具分组 ─────────────────────────
 // Floating Sheet Studio 风格：克制中性完成态、等宽摘要/耗时、支持内嵌画面帧预览
 
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import {
   ChevronRight, Loader2, Check, CheckCircle, XCircle, Terminal, FileText,
   Search, Edit3, GitBranch, Cpu, Monitor, Layers, Database, Brain, Plug,
   FileSpreadsheet, Globe, Eye, Sparkles, Camera, Copy,
 } from 'lucide-react'
 import type { ToolItem, ToolGroupKind } from '@renderer/lib/transcriptTypes'
-import { toolLabel } from '@renderer/lib/transcriptAdapter'
+import { toolLabel, cleanShellSummary } from '@renderer/lib/transcriptAdapter/toolMeta'
 
 const TOOL_ICONS: Record<string, React.ReactNode> = {
   file_read: <FileText size={13} />,
@@ -62,8 +62,11 @@ function prettyArgs(args: string): string {
 function extractQuery(args: string): string {
   try {
     const parsed = JSON.parse(args) as Record<string, unknown>
+    if (typeof parsed.command === 'string' && parsed.command.trim()) {
+      return cleanShellSummary(parsed.command)
+    }
     return String(
-      parsed.query || parsed.question || parsed.url || parsed.path || parsed.filePath || parsed.command || parsed.window || parsed.action || ''
+      parsed.query || parsed.question || parsed.url || parsed.path || parsed.filePath || parsed.window || parsed.action || ''
     )
   } catch {
     return ''
@@ -75,15 +78,20 @@ function formatDuration(ms?: number): string {
   return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
-export const ToolCard = memo(function ToolCard({ item }: { item: ToolItem }): React.ReactElement {
-  const [expanded, setExpanded] = useState(false)
-  const [zoomShot, setZoomShot] = useState(false)
-  const [copiedKey, setCopiedKey] = useState<'args' | 'output' | null>(null)
+export const ToolCard = memo(function ToolCard({ item, compact = false }: { item: ToolItem; compact?: boolean }): React.ReactElement {
   const isRunning = item.status === 'running'
   const isError = item.status === 'error'
+  const [expanded, setExpanded] = useState(isError)
+  const [zoomShot, setZoomShot] = useState(false)
+  const [copiedKey, setCopiedKey] = useState<'args' | 'output' | null>(null)
   const query = item.summary || extractQuery(item.args)
   const durationLabel = formatDuration(item.durationMs)
   const hasDetails = Boolean(item.args || item.output || item.error || item.screenshot)
+
+  // 工具从运行中转为失败时自动破壳展开，第一时间暴露报错摘要
+  useEffect(() => {
+    if (isError) setExpanded(true)
+  }, [isError])
 
   const copyText = (key: 'args' | 'output', text: string): void => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -93,7 +101,7 @@ export const ToolCard = memo(function ToolCard({ item }: { item: ToolItem }): Re
   }
 
   return (
-    <div className={`turn-tool${expanded ? ' turn-tool--expanded' : ''}`} data-status={item.status}>
+    <div className={`turn-tool${compact ? ' turn-tool--compact' : ''}${expanded ? ' turn-tool--expanded' : ''}`} data-status={item.status}>
       <button
         type="button"
         className="turn-tool__head"
@@ -102,9 +110,9 @@ export const ToolCard = memo(function ToolCard({ item }: { item: ToolItem }): Re
       >
         <span className={`turn-tool__icon turn-tool__icon--${item.status}`}>
           {isRunning ? (
-            <Loader2 size={13} className="animate-spin" />
+            <Loader2 size={12.5} className="animate-spin" />
           ) : isError ? (
-            <XCircle size={13} />
+            <XCircle size={12.5} />
           ) : (
             toolIcon(item.name)
           )}
@@ -114,7 +122,13 @@ export const ToolCard = memo(function ToolCard({ item }: { item: ToolItem }): Re
         <span className={`turn-tool__status${isRunning ? ' turn-tool__status--running' : isError ? ' turn-tool__status--error' : ''}`}>
           {item.screenshot && <Camera size={11} className="turn-tool__shot-badge" aria-label="含画面帧" />}
           {durationLabel && <span className="turn-tool__dur">{durationLabel}</span>}
-          <span>{isRunning ? '执行中…' : isError ? '失败' : '完成'}</span>
+          {isRunning ? (
+            <span>执行中</span>
+          ) : isError ? (
+            <span>失败</span>
+          ) : !durationLabel ? (
+            <Check size={11} className="turn-tool__done-check" aria-label="完成" />
+          ) : null}
           {hasDetails && (
             <ChevronRight size={11} className={`turn-tool__chevron${expanded ? ' turn-tool__chevron--open' : ''}`} />
           )}
@@ -190,9 +204,11 @@ function groupTitle(kind: ToolGroupKind): string {
 export const ToolGroup = memo(function ToolGroup({
   kind,
   items,
+  compact = false,
 }: {
   kind: ToolGroupKind
   items: ToolItem[]
+  compact?: boolean
 }): React.ReactElement {
   const [open, setOpen] = useState(false)
   const doneCount = items.filter((i) => i.status === 'done').length
@@ -203,7 +219,7 @@ export const ToolGroup = memo(function ToolGroup({
   const summaryText = summaries.slice(0, 2).join(' · ') + (summaries.length > 2 ? ` 等 ${summaries.length} 项` : '')
 
   return (
-    <div className={`tool-group${open ? ' tool-group--open' : ''}`} data-has-error={errorCount > 0 ? '' : undefined}>
+    <div className={`tool-group${compact ? ' tool-group--compact' : ''}${open ? ' tool-group--open' : ''}`} data-has-error={errorCount > 0 ? '' : undefined}>
       <button
         type="button"
         className="tool-group__head"

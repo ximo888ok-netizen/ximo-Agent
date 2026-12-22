@@ -1,6 +1,6 @@
 {
   "name": "ximo-agent",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "DeepSeek-V4.1 驱动的全能 Agent 工作台 - 办公/编程/设计三模式",
   "author": "ximo",
   "main": "out/main/index.js",
@@ -15,6 +15,7 @@
     "make-icon": "node scripts/make-icon.mjs",
     "gen-previews": "node scripts/gen-previews.mjs",
     "download-whisper": "node scripts/download-whisper.mjs",
+    "download-pwsh": "node scripts/download-pwsh.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
@@ -25,6 +26,8 @@
     "host:start": "node dist-host/agent-hostd.cjs",
     "host:verify": "node scripts/host-verify.mjs",
     "host:perm-verify": "node scripts/host-perm-verify.mjs",
+    "engine:build": "node scripts/build-desktop-engine.mjs",
+    "cli:setup": "node scripts/setup-win-cli.mjs",
     "verify:image": "node os/scripts/verify-image.mjs"
   },
   "dependencies": {
@@ -114,6 +117,10 @@
       {
         "from": "resources/whisper-tiny",
         "to": "models"
+      },
+      {
+        "from": "resources/pwsh",
+        "to": "pwsh"
       }
     ]
   }

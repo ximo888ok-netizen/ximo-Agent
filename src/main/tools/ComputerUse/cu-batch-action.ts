@@ -8,9 +8,29 @@
  */
 
 import type { ToolCall, ToolResult } from '@shared/types'
+import { desktopEngineBridge } from './DesktopEngineBridge'
 
 /** 单次 batch 允许的最大步骤数，防止模型一次塞入过长盲操序列 */
 export const MAX_BATCH_STEPS = 10
+
+const NATIVE_BATCH_CMD_MAP: Record<string, string> = {
+  mouse_click: 'mouse_click',
+  mouse_move: 'mouse_move',
+  mouse_drag: 'mouse_drag',
+  mouse_scroll: 'mouse_scroll',
+  key_press: 'key_press',
+  key_type: 'key_type',
+  screenshot: 'capture',
+}
+
+function toNativeBatchStep(step: BatchStepSpec): Record<string, unknown> | null {
+  const cmd = NATIVE_BATCH_CMD_MAP[step.action]
+  if (!cmd) return null
+  if (cmd === 'capture') {
+    return { cmd: 'capture', maxDim: 1280, quality: 0.70 }
+  }
+  return { ...step, cmd }
+}
 
 export interface BatchStepSpec {
   action: string
@@ -44,12 +64,79 @@ export async function doBatchActions(
     }
   }
 
+  // 原生侧原子连招快路径：当常驻 Rust 引擎就绪且所有子步骤均为原生键鼠/截屏命令时，
+  // 一次性整包下发，消除 N 次 Node↔Native IPC 往返，并由硬件级钩子实时监控用户接管/双 Esc 急停
+  const nativeSteps = rawSteps.map((s) => (s && typeof s === 'object' ? toNativeBatchStep(s as BatchStepSpec) : null))
+  if (desktopEngineBridge.ready && nativeSteps.every((s): s is Record<string, unknown> => s !== null)) {
+    try {
+      const res = await desktopEngineBridge.command<{
+        ok: boolean
+        completed: number
+        elapsedMs?: number
+        results?: Array<Record<string, unknown>>
+      }>('input_batch', { steps: nativeSteps }, 20_000)
+
+      const results = res.results ?? []
+      let shot: string | undefined
+      for (const r of results) {
+        if (typeof r.screenshot === 'string' && r.screenshot) shot = r.screenshot
+      }
+      // 若连招最后一步不含截屏，顺手拉取一帧变化稳定画面供模型验收
+      if (!shot) {
+        const cap = await desktopEngineBridge
+          .command<{ screenshot?: string }>('wait_change', { timeoutMs: 500, maxDim: 1280, quality: 0.70 }, 2_500)
+          .catch(() => null)
+        if (cap?.screenshot) shot = cap.screenshot
+      }
+      const summaryLines = [
+        `## ⚡ 原生极速连招完成 (${res.completed}/${rawSteps.length} 步 · ${res.elapsedMs ?? 0}ms)`,
+        ...rawSteps.map((s, idx) => `- ✅ 步骤 ${idx + 1} [${String((s as BatchStepSpec)?.action)}]`),
+      ]
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: summaryLines.join('\n'),
+        success: true,
+        displayType: 'text',
+        ...(shot ? { screenshot: shot } : {}),
+        metadata: {
+          action: 'batch',
+          engine: 'ximo-desktop-engine',
+          completed: res.completed,
+          total: rawSteps.length,
+          elapsedMs: res.elapsedMs,
+        },
+      }
+    } catch (e) {
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `## ⚡ 原生连招已中止\n\n- ❌ ${(e as Error).message}`,
+        success: false,
+        error: (e as Error).message,
+        metadata: { action: 'batch', engine: 'ximo-desktop-engine', total: rawSteps.length },
+      }
+    }
+  }
+
   const lines: string[] = [`## ⚡ 批量桌面操作 (${rawSteps.length} 步)`]
   let lastScreenshot: string | undefined
   let lastStateId = (toolCall.arguments.stateId as string) || ''
   let completed = 0
 
   for (let i = 0; i < rawSteps.length; i++) {
+    if (desktopEngineBridge.wasRecentlyInterrupted()) {
+      lines.push(`- 🛑 第 ${i + 1} 步前检测到用户接管或双 Esc 急停，已中止后续连招`)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: lines.join('\n'),
+        success: false,
+        error: '检测到用户接管或紧急停止，批量连招已中止',
+        ...(lastScreenshot ? { screenshot: lastScreenshot } : {}),
+        metadata: { action: 'batch', completed, total: rawSteps.length, interrupted: true },
+      }
+    }
     const step = rawSteps[i] as BatchStepSpec | null | undefined
     const stepAction = step && typeof step.action === 'string' ? step.action : ''
     if (!stepAction || stepAction === 'batch') {

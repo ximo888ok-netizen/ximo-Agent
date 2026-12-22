@@ -64,6 +64,13 @@ function computeSpeed(completionTokens: number, requestStartAt: number, firstTok
   return { tokensPerSec, firstTokenMs, elapsedMs }
 }
 
+export interface StreamIdleOptions {
+  /** 首字到达前最大空闲超时（ms），默认 120s（持续模式 180s） */
+  firstTokenMs?: number
+  /** 首字到达后流式帧间最大空闲超时（ms），默认 90s（持续模式 120s） */
+  streamIdleMs?: number
+}
+
 /**
  * emitted 标志：任何 reasoning/text/tool_call chunk 已发出则为 true。
  * 中断时由上层 callDeepSeekStream 决定是否重放。
@@ -81,7 +88,8 @@ export async function callDeepSeekStreamOnce(
   handlers: StreamHandlers,
   emittedRef: { value: boolean },
   caps?: ProviderCapabilities,
-  ephemeralFrame?: EphemeralVisualFrame
+  ephemeralFrame?: EphemeralVisualFrame,
+  idleOptions?: StreamIdleOptions
 ): Promise<SingleCallResult> {
   const { onChunk, signal } = handlers
   const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`
@@ -154,9 +162,10 @@ export async function callDeepSeekStreamOnce(
     }
   }
 
-  // ── 空闲看门狗（首字前放宽至 90s 以兼容 ultra/长上下文预填充，流式开始后 60s）──
-  const FIRST_TOKEN_IDLE_MS = 90_000
-  const STREAM_IDLE_MS = 60_000
+  // ── 空闲看门狗（默认首字 120s / 流中 90s；持续模式可放宽至 180s / 120s 以适配大上下文深度思考）──
+  const FIRST_TOKEN_IDLE_MS = idleOptions?.firstTokenMs ?? 120_000
+  const STREAM_IDLE_MS = idleOptions?.streamIdleMs ?? 90_000
+  let sawDoneSignal = false
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let idleTimedOut = false
   const resetIdleTimer = (): void => {
@@ -245,6 +254,7 @@ export async function callDeepSeekStreamOnce(
 
         const data = line.slice(5).trim()
         if (data === '[DONE]') {
+          sawDoneSignal = true
           return finalize()
         }
 
@@ -314,10 +324,35 @@ export async function callDeepSeekStreamOnce(
         reasoningContent,
         toolCalls: [],
         usage: normalizedUsage,
-        error: `流式响应空闲超时（${firstTokenAt === null ? '90s 无首字' : '60s 无数据'}）`,
+        error: `流式响应空闲超时（${firstTokenAt === null ? `${Math.round(FIRST_TOKEN_IDLE_MS / 1000)}s 无首字` : `${Math.round(STREAM_IDLE_MS / 1000)}s 无数据`}）`,
         emitted: emittedRef.value,
       }
     }
+
+    // 精准识别上游异常 EOF 断流：既未收到 data: [DONE]，也未收到 choice.finish_reason
+    // 绝不能伪装成 finishReason='stop' 静默结束长程持续任务！
+    if (!sawDoneSignal && pendingFinishReason === null) {
+      let hasTruncatedToolArgs = false
+      for (const tc of toolCallsAcc.values()) {
+        const rawArgs = tc.arguments.trim()
+        if (rawArgs) {
+          try { JSON.parse(rawArgs) } catch { hasTruncatedToolArgs = true; break }
+        }
+      }
+      if (toolCallsAcc.size === 0 || hasTruncatedToolArgs) {
+        clearIdleTimer()
+        return {
+          finishReason: 'error',
+          content,
+          reasoningContent,
+          toolCalls: [],
+          usage: normalizedUsage,
+          error: '流式连接异常中断（上游未发送结束标记即断开 EOF）',
+          emitted: emittedRef.value,
+        }
+      }
+    }
+
     return finalize()
   } catch (e) {
     clearIdleTimer()

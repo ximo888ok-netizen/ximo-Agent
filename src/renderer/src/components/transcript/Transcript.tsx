@@ -23,6 +23,7 @@ import { QuestionJumpBar } from './QuestionJumpBar'
 import { TurnCollapse } from './TurnCollapse'
 import { WarmZone } from './WarmZone'
 import { NoticeCard } from './Cards'
+import { ArtifactBar, extractTurnArtifacts } from './events/ArtifactCard'
 
 const QUESTION_NAV_MIN_COUNT = 2
 
@@ -140,16 +141,20 @@ export function Transcript({
     const pushTurnBody = (key: string, turnItems: readonly TranscriptItem[], turnIsActive: boolean) => {
       const segments = partitionTurnItems(turnItems, liveId, liveHasAnswerText, liveHasReasoning)
       const turnHasOutsideContent = segments.some((s) => s.outsideItems.length > 0)
+      let renderedAssistantByline = false
       segments.forEach((segment, segmentIndex) => {
         const isLastSegment = segmentIndex === segments.length - 1
+        // 仅当该过程段处于当前活跃轮次的末尾、且尚未切入后续正文时才视为活跃段；
+        // 避免前序已完成工具段在后续正文输出期间继续闪烁
+        const segmentIsActive = turnIsActive && isLastSegment && segment.outsideItems.length === 0
         if (segment.processItems.length > 0) {
           out.push(
-            <div className="transcript-row" key={`turn-process-${key}-${segment.processItems[0].id}`}>
+            <div className="transcript-row" key={`turn-process-${key}-${segmentIndex}`}>
               <TurnCollapse
                 items={segment.processItems}
-                durationMs={isLastSegment ? turnWorkDurationMs(turnItems) : 0}
-                turnActive={turnIsActive && isLastSegment}
-                turnStartAt={turnIsActive && isLastSegment ? turnStartAt : undefined}
+                durationMs={turnWorkDurationMs(segment.processItems)}
+                turnActive={segmentIsActive}
+                turnStartAt={segmentIsActive ? turnStartAt : undefined}
                 hasOutsideContent={turnHasOutsideContent}
                 live={live}
               />
@@ -164,6 +169,8 @@ export function Transcript({
               </div>
             )
           } else {
+            const hideByline = renderedAssistantByline
+            renderedAssistantByline = true
             out.push(
               <LiveAssistantMessage
                 key={item.id}
@@ -171,6 +178,7 @@ export function Transcript({
                 defaultExpanded={false}
                 expandWhileStreaming={false}
                 truncateStreamingReasoning={true}
+                hideByline={hideByline}
               />
             )
           }
@@ -191,7 +199,17 @@ export function Transcript({
       const turnIsActive = running && index === hotGroups.length - 1
       out.push(<UserMessage key={user.id} item={user} anchorId={questionAnchorId(user.id)} turn={turn} onEdit={onEditMessage} />)
       pushTurnBody(user.id, turnItems, turnIsActive)
-      if (!turnIsActive) pushTurnActions(turn, turnItems)
+      if (!turnIsActive) {
+        const artifacts = extractTurnArtifacts(turnItems)
+        if (artifacts.length > 0) {
+          out.push(
+            <div className="transcript-row" key={`artifacts-${user.id}`}>
+              <ArtifactBar artifacts={artifacts} />
+            </div>
+          )
+        }
+        pushTurnActions(turn, turnItems)
+      }
     }
 
     return out

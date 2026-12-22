@@ -52,6 +52,8 @@ export const CODING_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'web_search' },
     { tool: 'web_fetch' },
     { tool: 'todo_write' },
+    { tool: 'terminal_output' },
+    { tool: 'terminal_kill' },
     { tool: 'create_tool' },
     { tool: 'knowledge' },
     { tool: 'virtual_desktop' },
@@ -202,6 +204,8 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'file_list' },
     { tool: 'file_search' },
     { tool: 'todo_write' },
+    { tool: 'terminal_output' },
+    { tool: 'terminal_kill' },
     { tool: 'create_tool' },
     { tool: 'knowledge' },
     { tool: 'virtual_desktop' },
@@ -330,6 +334,9 @@ export function extractSubject(toolName: string, args: Record<string, unknown>):
   switch (toolName) {
     case 'terminal_exec':
       return (args.command as string) || ''
+    case 'terminal_output':
+    case 'terminal_kill':
+      return (args.jobId as string) || ''
     case 'git_operations':
       return (args.action as string) || ''
     case 'wsl_desktop':

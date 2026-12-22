@@ -414,6 +414,59 @@
   background: color-mix(in srgb, var(--state-error) 5%, var(--bg-surface));
 }
 
+/* ── 过程面板内的紧凑工具行（去除白框套白框，统一细轨清单质感） ── */
+.turn-tool--compact {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 8px;
+}
+.turn-tool--compact .turn-tool__head {
+  padding: 5.5px 8px;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.turn-tool--compact:hover {
+  border-color: transparent;
+  background: var(--bg-hover-soft);
+}
+.turn-tool--compact[data-status="running"] {
+  border-color: color-mix(in srgb, var(--theme-color) 24%, transparent);
+  background: color-mix(in srgb, var(--theme-color) 6%, var(--bg-surface));
+}
+.turn-tool--compact[data-status="error"] {
+  border-color: color-mix(in srgb, var(--state-error) 28%, transparent);
+  background: color-mix(in srgb, var(--state-error) 5.5%, var(--bg-surface));
+}
+.turn-tool--compact.turn-tool--expanded {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  margin: 2px 0;
+}
+.turn-tool__done-check {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.tool-group--compact {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 8px;
+}
+.tool-group--compact .tool-group__head {
+  padding: 5.5px 8px;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.tool-group--compact:hover {
+  border-color: transparent;
+  background: var(--bg-hover-soft);
+}
+.tool-group--compact.tool-group--open {
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  margin: 2px 0;
+}
+
 /* ── ToolGroup（≥2 项同类工具聚合） ── */
 .tool-group {
   border: 1px solid var(--border-subtle);

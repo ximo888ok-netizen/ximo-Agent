@@ -1,4 +1,6 @@
 export { piBridge, WINDOWS_HELPER_PATH } from './PiBridge'
+export { desktopEngineBridge, DESKTOP_ENGINE_PATH } from './DesktopEngineBridge'
+export { matchInstantCommand, tryExecuteInstantCommand } from './instant-commands'
 export { ComputerUseTool } from './ComputerUseTool'
 export { FindRootsTool } from './FindRootsTool'
 export { ObserveUiTool } from './ObserveUiTool'

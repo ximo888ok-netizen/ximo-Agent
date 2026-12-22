@@ -1,6 +1,16 @@
 // ── Transcript Item 类型 — 扁平化的会话条目 ──────────────────────────────
 // 参考 DeepSeek-Reasonix 的 Item 联合类型，适配我们的 ChatMessage 数据模型
 
+export interface ExpertProgressEvent {
+  expertId: string
+  expertName: string
+  stage: 'started' | 'tool' | 'toolResult' | 'message' | 'finished'
+  taskSummary?: string
+  detail?: string
+  toolArgs?: string
+  result?: string
+}
+
 export type ToolStatus = 'running' | 'done' | 'error' | 'stopped'
 
 export type TranscriptItem =
@@ -35,6 +45,12 @@ export type TranscriptItem =
       text: string
     }
   | {
+      /** 工具调用之间的中间过渡旁白（归属过程区，不污染最终正文） */
+      kind: 'commentary'
+      id: string
+      text: string
+    }
+  | {
       kind: 'notice'
       id: string
       level: 'info' | 'warn'
@@ -49,6 +65,12 @@ export type TranscriptItem =
       trigger: string
       messages: number
       summary: string
+    }
+  | {
+      /** 子 Agent / 专家团并行协作实时事件组 */
+      kind: 'subagent'
+      id: string
+      events: ExpertProgressEvent[]
     }
   | {
       kind: 'tool'
@@ -71,7 +93,9 @@ export type AssistantItem = Extract<TranscriptItem, { kind: 'assistant' }>
 export type ToolItem = Extract<TranscriptItem, { kind: 'tool' }>
 export type NoticeItem = Extract<TranscriptItem, { kind: 'notice' }>
 export type PhaseItem = Extract<TranscriptItem, { kind: 'phase' }>
+export type CommentaryItem = Extract<TranscriptItem, { kind: 'commentary' }>
 export type CompactionItem = Extract<TranscriptItem, { kind: 'compaction' }>
+export type SubAgentItem = Extract<TranscriptItem, { kind: 'subagent' }>
 
 // ── 流式数据 ──────────────────────────────────────────────────────────
 export interface LiveStream {
@@ -108,7 +132,7 @@ export interface WarmLayerState {
 // ── 工具分类 ──────────────────────────────────────────────────────────
 export type ToolGroupKind = 'explore' | 'modify' | 'delegate' | 'shell'
 
-const SHELL_TOOLS = new Set(['terminal_exec', 'bash', 'bash_output'])
+const SHELL_TOOLS = new Set(['terminal_exec', 'terminal_output', 'terminal_kill', 'bash', 'bash_output'])
 const EXPLORE_TOOLS = new Set([
   'file_read', 'file_list', 'file_search', 'web_fetch', 'web_search',
   'web_research', 'web_cache', 'project_context', 'project_index', 'code_index',

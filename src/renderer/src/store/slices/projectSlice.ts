@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand'
 import type { Conversation, Mode } from '@shared/types'
 import type { StoreState } from '@renderer/store/types'
 import { genId } from '../store-utils'
+import { projectStreamView } from '../stream-persist'
 
 export type ProjectSlice = Pick<StoreState,
   | 'projectPath'
@@ -47,13 +48,19 @@ export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> 
     const conversationId = state.currentConversationId
     const currentConv = state.getCurrentConversation()
 
-    if (currentConv && currentConv.mode === mode && currentConv.messages.length === 0) {
+    if (
+      currentConv &&
+      currentConv.mode === mode &&
+      currentConv.messages.length === 0 &&
+      !(conversationId && state.activeStreams[conversationId])
+    ) {
       set((s) => ({
         conversations: s.conversations.map((c) =>
           c.id === conversationId
             ? { ...c, projectPath: folder, title: folderName, mode, updatedAt: Date.now() }
             : c
-        )
+        ),
+        ...projectStreamView(undefined),
       }))
     } else {
       const id = genId()
@@ -71,6 +78,8 @@ export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> 
         currentConversationId: id,
         currentConversationIds: { ...s.currentConversationIds, [mode]: id },
         currentMode: mode,
+        // 切到新打开项目的空会话时重置前台流式视图，旧会话继续在 activeStreams 中后台运行
+        ...projectStreamView(undefined),
         error: null
       }))
     }
@@ -107,6 +116,8 @@ export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> 
       currentConversationIds: { ...state.currentConversationIds, [useMode]: id },
       currentMode: useMode,
       projectPath,
+      // 切到项目下的新建空会话时刷新前台流式视图，不影响后台正在运行的其他会话
+      ...projectStreamView(undefined),
       error: null
     }))
     void get()._persist()
@@ -124,11 +135,23 @@ export const createProjectSlice: StateCreator<StoreState, [], [], ProjectSlice> 
     const currentRecent = state.settings?.recentProjects ?? []
     const updatedRecent = currentRecent.filter((p) => p !== projectPath)
     void get().updateSettings({ recentProjects: updatedRecent })
-    set({
-      conversations: remaining,
-      currentConversationId: removedIds.includes(state.currentConversationId ?? '') ? null : state.currentConversationId,
-      currentConversationIds: ids,
-      projectPath: removedIds.includes(state.currentConversationId ?? '') ? '' : state.projectPath
+    for (const rid of removedIds) {
+      if (state.activeStreams[rid]) {
+        void window.api.chat.cancel(rid)
+      }
+    }
+    const nextConvId = removedIds.includes(state.currentConversationId ?? '') ? null : state.currentConversationId
+    set((s) => {
+      const nextActive = { ...s.activeStreams }
+      for (const rid of removedIds) delete nextActive[rid]
+      return {
+        conversations: remaining,
+        currentConversationId: nextConvId,
+        currentConversationIds: ids,
+        projectPath: removedIds.includes(state.currentConversationId ?? '') ? '' : state.projectPath,
+        activeStreams: nextActive,
+        ...projectStreamView(nextConvId ? nextActive[nextConvId] : undefined),
+      }
     })
     void get()._persist()
   },

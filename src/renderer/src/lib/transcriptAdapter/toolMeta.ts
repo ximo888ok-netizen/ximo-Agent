@@ -8,6 +8,7 @@ const TOOL_LABELS: Record<string, string> = {
   file_read: '读取文件', file_write: '写入文件', file_list: '列出文件',
   file_search: '搜索文件', file_edit: '编辑文件', file_delete: '删除文件',
   multi_edit: '批量编辑', move_file: '移动文件', terminal_exec: '执行命令',
+  terminal_output: '查看后台输出', terminal_kill: '停止后台进程',
   git_operations: 'Git 操作', code_execute: '运行代码', code_lint: '代码检查',
   code_format: '代码格式化', code_review: '代码审查', dependency_check: '依赖检查',
   project_context: '项目扫描', project_index: '项目索引', ui_generate: 'UI 生成',
@@ -55,7 +56,7 @@ const READ_ONLY_TOOLS = new Set([
   'web_research', 'web_cache', 'project_context', 'project_index', 'code_index',
   'knowledge', 'mcp_discover', 'vision_analyze', 'screen_capture',
   'browser_screenshot', 'browser_get_content', 'observe_ui', 'search_ui',
-  'read_text', 'code_lint', 'dependency_check', 'design_preview',
+  'read_text', 'code_lint', 'dependency_check', 'terminal_output', 'design_preview',
   'design_critique', 'design_audit', 'design_a11y', 'design_color',
 ])
 
@@ -64,7 +65,7 @@ export function isReadOnlyTool(name: string): boolean {
 }
 
 export function isShellTool(name: string): boolean {
-  return name === 'terminal_exec' || name === 'bash' || name === 'bash_output'
+  return name === 'terminal_exec' || name === 'terminal_output' || name === 'terminal_kill' || name === 'bash' || name === 'bash_output'
 }
 
 const STATIC_TOOL_LABELS: Record<string, string> = {
@@ -106,6 +107,25 @@ function summarizeActionTool(parsed: Record<string, unknown>): string {
   return label
 }
 
+/** 清理终端命令里的样板包装前缀（PowerShell / cmd 参数壳），只留核心可读意图 */
+export function cleanShellSummary(rawCmd: string): string {
+  let s = rawCmd.replace(/\s+/g, ' ').trim()
+  if (!s) return ''
+  // 剥离 powershell -NoProfile -ExecutionPolicy Bypass -Command "..."
+  s = s.replace(
+    /^(?:pwsh|powershell(?:\.exe)?)\s+(?:(?:-(?:NoProfile|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+|EncodedCommand))\s+)*(?:-Command|-c)\s+/i,
+    '',
+  )
+  // 剥离 cmd /c "..." 与 bash -c "..."
+  s = s.replace(/^cmd(?:\.exe)?\s+\/c\s+/i, '')
+  s = s.replace(/^(?:git-)?bash(?:\.exe)?\s+(?:--?\S+\s+)*-c\s+/i, '')
+  // 剥离外层对称引号
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim()
+  }
+  return s.length > 56 ? `${s.slice(0, 55)}…` : s
+}
+
 /** 从 ToolCall 参数 / ToolResult 提取结构化单行摘要 */
 export function summarizeToolResult(name: string, args: string, output?: string): string {
   try {
@@ -118,7 +138,12 @@ export function summarizeToolResult(name: string, args: string, output?: string)
     if (typeof parsed.filePath === 'string' && parsed.filePath) {
       return parsed.filePath.split(/[/\\]/).pop() || parsed.filePath
     }
-    if (typeof parsed.command === 'string' && parsed.command) return `$ ${parsed.command}`
+    if (typeof parsed.command === 'string' && parsed.command) {
+      return cleanShellSummary(parsed.command)
+    }
+    if (typeof parsed.jobId === 'string' && parsed.jobId) {
+      return parsed.jobId
+    }
     if (typeof parsed.url === 'string' && parsed.url) return parsed.url
     if (typeof parsed.action === 'string' && parsed.action) {
       const actSum = summarizeActionTool(parsed)

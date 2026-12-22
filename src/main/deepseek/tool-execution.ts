@@ -46,6 +46,8 @@ export interface ExecuteToolCallsOutcome {
   hadComputerUse?: boolean
   /** 本轮失败的工具数量（用于自适应思考强度升档自愈） */
   failedCount?: number
+  /** 本轮全部工具执行结果（供持续模式证据账本实时记账） */
+  roundToolResults?: ToolResult[]
 }
 
 /**
@@ -291,13 +293,14 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
     }
   }
 
-  if (allTodosDone) {
+  // 持续模式下严禁因 TODO 全勾就剥离工具 —— 后续确定性门控与 Stop Hook 修复仍需调用真实校验/编辑工具！
+  if (allTodosDone && !request.persistentMode) {
     messages.push({
       role: 'system',
       content: '所有任务已标记为完成。请基于已有工作成果，直接给出最终总结回复，无需再调用任何工具。'
     })
     onChunk({ toolStatus: 'thinking' })
-    return { tools: undefined }
+    return { tools: undefined, roundToolResults }
   }
 
   // 工具执行完毕，继续下一轮循环
@@ -308,5 +311,5 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
   )
   const failedCount = roundToolResults.filter((r) => !r.success).length
 
-  return { tools: updatedTools, latestVisualFrame, hadComputerUse, failedCount }
+  return { tools: updatedTools, latestVisualFrame, hadComputerUse, failedCount, roundToolResults }
 }

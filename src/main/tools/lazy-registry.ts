@@ -59,10 +59,10 @@ const moduleFactories: Record<string, ToolFactory> = {
     ]
   },
 
-  // Terminal — 终端命令执行
+  // Terminal — 终端命令执行 + 后台进程管理
   terminal: async () => {
-    const { TerminalExecTool } = await import('./Terminal')
-    return [new TerminalExecTool()]
+    const { TerminalExecTool, TerminalOutputTool, TerminalKillTool } = await import('./Terminal')
+    return [new TerminalExecTool(), new TerminalOutputTool(), new TerminalKillTool()]
   },
 
   // Git — 版本控制
@@ -179,8 +179,8 @@ export const modeToolNames: Record<string, string[]> = {
     // 文件系统（全部权限）
     'file_read', 'file_write', 'file_list', 'file_search', 'file_edit', 'file_delete',
     'multi_edit', 'move_file', 'todo_write',
-    // 终端命令执行
-    'terminal_exec',
+    // 终端命令执行与后台进程管理
+    'terminal_exec', 'terminal_output', 'terminal_kill',
     // Git 操作
     'git_operations',
     // 代码质量
@@ -202,7 +202,7 @@ export const modeToolNames: Record<string, string[]> = {
     'code_lint', 'code_format', 'dependency_check', 'project_context', 'project_index', 'code_review',
     'file_read', 'file_write', 'file_list', 'file_search', 'file_edit', 'file_delete',
     'multi_edit', 'move_file', 'todo_write',
-    'terminal_exec', 'git_operations',
+    'terminal_exec', 'terminal_output', 'terminal_kill', 'git_operations',
     'web_search', 'web_fetch',
     'agent_expert', 'create_tool', 'background_agent',
     'vision_analyze',

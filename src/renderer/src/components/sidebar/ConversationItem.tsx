@@ -33,6 +33,7 @@ export const ConversationItem = memo(function ConversationItem({
   // 上下文窗口占用指示器 — 窗口大小随活跃服务商变化（内置 DeepSeek = 1M）
   // 选中原始数值（而非整个 settings 对象）— 仅在窗口值变化时重渲染
   const CONTEXT_WINDOW = useStore((s) => getActiveContextWindow(s.settings))
+  const isRunningBg = useStore((s) => Boolean(s.activeStreams[conv.id]))
   const ctxTokens = conv.contextTokens ?? 0
   const ctxPct = ctxTokens > 0 ? Math.min(100, (ctxTokens / CONTEXT_WINDOW) * 100) : 0
   const ctxToneClass = ctxPct >= 80
@@ -111,13 +112,19 @@ export const ConversationItem = memo(function ConversationItem({
       >
         <span
           className={`h-2 w-2 shrink-0 rounded-full transition-colors ${
-            isActive
-              ? 'bg-accent ring-2 ring-accent/20'
-              : 'bg-transparent group-hover:bg-border-hover'
+            isRunningBg
+              ? 'bg-accent animate-pulse ring-2 ring-accent/30'
+              : isActive
+                ? 'bg-accent ring-2 ring-accent/20'
+                : 'bg-transparent group-hover:bg-border-hover'
           }`}
+          title={isRunningBg ? '后台运行中' : undefined}
         />
         <span className="truncate flex-1">{conv.title}</span>
-        {ctxPct >= 1 && (
+        {isRunningBg && (
+          <span className="shrink-0 text-[10px] font-medium text-accent">运行中</span>
+        )}
+        {!isRunningBg && ctxPct >= 1 && (
           <span
             className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums group-hover:hidden ${
               isActive ? 'bg-bg-surface ' : ''

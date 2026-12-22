@@ -1,7 +1,9 @@
 import { readFile, readdir, stat } from 'fs/promises'
+import { spawn } from 'child_process'
 import { resolve, normalize, join, extname } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk } from '@shared/types'
+import { detectShellEnvironment } from '@main/tools/Terminal/ShellDetector'
 
 interface SearchMatch {
   file: string
@@ -116,16 +118,38 @@ export class FileSearchTool implements Tool {
     }
 
     const matches: SearchMatch[] = []
+    let usedRipgrep = false
 
-    try {
-      if (rootStat.isFile()) {
-        await this.searchFile(normalized, regex, maxResults * 2, matches)
-      } else {
-        await this.searchDir(normalized, regex, fileTypes, maxResults * 2, matches, signal)
+    // 优先走 ripgrep (`rg --json`) 极速检索路径（大仓库提速 10~50 倍）；未安装或异常时无缝回退 Node 遍历
+    const rgPath = detectShellEnvironment().rgPath
+    if (rgPath) {
+      const rgMatches = await this.searchWithRipgrep(
+        rgPath,
+        normalized,
+        pattern,
+        fileTypes,
+        caseSensitive,
+        isRegex,
+        maxResults * 2,
+        signal,
+      )
+      if (rgMatches !== null) {
+        matches.push(...rgMatches)
+        usedRipgrep = true
       }
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') {
-        return this.error(toolCall.id, '操作已取消')
+    }
+
+    if (!usedRipgrep) {
+      try {
+        if (rootStat.isFile()) {
+          await this.searchFile(normalized, regex, maxResults * 2, matches)
+        } else {
+          await this.searchDir(normalized, regex, fileTypes, maxResults * 2, matches, signal)
+        }
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') {
+          return this.error(toolCall.id, '操作已取消')
+        }
       }
     }
 
@@ -167,8 +191,97 @@ export class FileSearchTool implements Tool {
       content: lines.join('\n'),
       success: true,
       displayType: 'text',
-      metadata: { pattern, count: matches.length, truncated: matches.length > maxResults }
+      metadata: { pattern, count: matches.length, truncated: matches.length > maxResults, engine: usedRipgrep ? 'ripgrep' : 'node' }
     }
+  }
+
+  /** 使用 ripgrep (`rg --json`) 执行原生极速搜索；返回 null 表示回退到 Node 引擎 */
+  private searchWithRipgrep(
+    rgPath: string,
+    targetPath: string,
+    pattern: string,
+    fileTypes: string[],
+    caseSensitive: boolean,
+    isRegex: boolean,
+    maxMatches: number,
+    signal?: AbortSignal,
+  ): Promise<SearchMatch[] | null> {
+    return new Promise((resolvePromise) => {
+      if (signal?.aborted) {
+        resolvePromise([])
+        return
+      }
+      const args: string[] = [
+        '--json',
+        '--no-heading',
+        '--color', 'never',
+        '--max-filesize', '1M',
+      ]
+      if (!caseSensitive) args.push('-i')
+      if (!isRegex) args.push('-F')
+      for (const dir of this.excludeDirs) {
+        args.push('-g', `!${dir}/**`)
+      }
+      for (const ext of fileTypes) {
+        args.push('-g', `*${ext}`)
+      }
+      args.push('--', pattern, targetPath)
+
+      const child = spawn(rgPath, args, { windowsHide: true })
+      const results: SearchMatch[] = []
+      let leftover = ''
+      let settled = false
+
+      const finish = (val: SearchMatch[] | null): void => {
+        if (settled) return
+        settled = true
+        if (signal) signal.removeEventListener('abort', onAbort)
+        resolvePromise(val)
+      }
+
+      const onAbort = (): void => {
+        try { child.kill('SIGTERM') } catch { /* ignore */ }
+        finish(results)
+      }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true })
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        leftover += chunk.toString('utf-8')
+        const lines = leftover.split('\n')
+        leftover = lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line.trim()) continue
+          try {
+            const evt = JSON.parse(line) as {
+              type?: string
+              data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } }
+            }
+            if (evt.type === 'match' && evt.data?.path?.text && typeof evt.data.line_number === 'number') {
+              results.push({
+                file: normalize(evt.data.path.text),
+                line: evt.data.line_number,
+                content: (evt.data.lines?.text ?? '').replace(/\r?\n$/, ''),
+              })
+              if (results.length >= maxMatches) {
+                try { child.kill('SIGTERM') } catch { /* ignore */ }
+                finish(results)
+                return
+              }
+            }
+          } catch { /* 忽略非 JSON 行 */ }
+        }
+      })
+
+      child.on('error', () => finish(null))
+      child.on('close', (code) => {
+        // rg 约定：0=找到匹配，1=无匹配，2=语法/IO 错误（回退 Node）
+        if (code === 2 && results.length === 0) {
+          finish(null)
+        } else {
+          finish(results)
+        }
+      })
+    })
   }
 
   private async searchDir(

@@ -8,7 +8,15 @@ import type { CacheDiagnostics } from '../cache/types'
 export interface StreamingSegment {
   reasoning: string
   content: string
-  toolCalls: { name: string; status: 'thinking' | 'calling' | 'done'; args?: string; result?: string; toolCallId?: string }[]
+  toolCalls: {
+    name: string
+    status: 'thinking' | 'calling' | 'done' | 'error'
+    args?: string
+    result?: string
+    toolCallId?: string
+    startedAt?: number
+    durationMs?: number
+  }[]
   /** 子 Agent 工作过程事件（专家团编排时实时追加，按时间顺序） */
   expertEvents?: {
     expertId: string
@@ -33,7 +41,9 @@ export interface SegmentEvent {
   toolCallId?: string
   args?: string
   result?: string
-  status?: 'calling' | 'done'
+  status?: 'calling' | 'done' | 'error'
+  startedAt?: number
+  durationMs?: number
 }
 
 export interface ChatMessage {
@@ -85,6 +95,8 @@ export interface Conversation {
   lastFirstTokenMs?: number
   /** 最近一次用量是否为本地估算兜底（第三方端点未返回 usage 时为 true） */
   usageEstimated?: boolean
+  /** 后台运行失败时保留的最近一次错误摘要（切回会话时清晰提示，下次发送自动清空） */
+  lastError?: string
 }
 
 export interface ApiMessage {
@@ -120,6 +132,8 @@ export interface ChatRequest {
   longTask?: boolean
   /** 持续模式（Codex Persistent Mode）— 锁定高自治循环与自主复核闭环 */
   persistentMode?: boolean
+  /** 当前绑定的项目根目录（供持续模式确定性 Stop Hook 等项目级能力定位 `.ximo/hooks.json`） */
+  projectPath?: string
   /** 默认决策覆盖（无人值守场景）— 主机显式注入 'deny'：权限清单未匹配的工具
    *  直接拒绝而非回退 'ask'（fail-closed 下 ask≈永久不可用，必须显式声明并留日志）。
    *  主应用不设置此字段，保持各模式原生回退语义。 */
@@ -128,6 +142,8 @@ export interface ChatRequest {
 
 // 流式传输的数据块
 export interface StreamChunk {
+  /** 所属会话 ID — 用于多会话并发流式时严格按会话路由 chunk，杜绝串台 */
+  sessionId?: string
   content?: string
   reasoningContent?: string
   done?: boolean
@@ -211,12 +227,25 @@ export interface StreamChunk {
     /** 建议的任务阶段 */
     phases: string[]
   }
-  /** 持续模式实时阶段状态（驱动输入框上方「∞ 处理中 X秒」悬浮胶囊） */
+  /** 持续模式实时阶段与证据遥测（驱动输入框上方 Codex 风格「∞」悬浮胶囊） */
   persistentState?: {
-    phase: 'working' | 'verifying' | 'continuing' | 'resting'
+    phase: 'working' | 'verifying' | 'fixing' | 'hook_check' | 'recovering' | 'continuing' | 'resting'
     pass: number
     maxPasses: number
     startedAt: number
     label?: string
+    /** 当前累计轮次 */
+    round?: number
+    /** 本轮已改动文件数 */
+    editedFilesCount?: number
+    /** 已通过的真实校验次数 */
+    verifiedCount?: number
+    /** 是否存在“改完代码但尚未重新校验”的脏改动 */
+    dirtyEdits?: boolean
+    /** 任务清单进度 */
+    todoDone?: number
+    todoTotal?: number
+    /** 最近一次门控拦截原因（用于胶囊 tooltip / 状态提示） */
+    gateReason?: string
   }
 }

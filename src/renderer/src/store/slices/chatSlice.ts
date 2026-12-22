@@ -7,7 +7,7 @@ import { buildUserMessage } from '../buildUserMessage'
 import { genId, makeTitle } from '../store-utils'
 import { getActiveCustomProvider } from '@renderer/lib/providers'
 import { buildHandoffTask } from '@renderer/lib/handoff'
-import type { SetState } from '../stream-persist'
+import { createActiveStream, projectStreamView, type SetState } from '../stream-persist'
 
 export type ChatSlice = Pick<StoreState,
   | 'sendMessage'
@@ -18,7 +18,8 @@ export type ChatSlice = Pick<StoreState,
 export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set, get) => ({
   sendMessage: async (text, options) => {
     const state = get()
-    if (state.isStreaming) return
+    // 仅阻断「当前会话自身」重复发流；其他会话在后台运行时，本会话照常发消息并发执行
+    if (state.currentConversationId && state.activeStreams[state.currentConversationId]) return
     if (!text.trim()) return
 
     // /persistent — 一键切换 Codex 风格持续模式（Persistent Mode）
@@ -120,39 +121,35 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       content: '',
       timestamp: Date.now()
     }
-    set((s) => ({
-      conversations: s.conversations.map((c) =>
-        c.id === conversationId
-          ? {
-              ...c,
-              title: isFirst ? makeTitle(trimmed) : c.title,
-              messages: [...c.messages, userMsg, placeholderMsg],
-              updatedAt: Date.now()
-            }
-          : c
-      ),
-      isStreaming: true,
-      streamingContent: '',
-      streamingReasoning: '',
-      streamingSegments: [{ reasoning: '', content: '', toolCalls: [] }],
-      streamingConversationId: conversationId,
-      streamingAssistantId: assistantMsgId,
-      streamingTokens: null,
-      streamingCacheHitTokens: null,
-      streamingCacheMissTokens: null,
-      streamingPromptTokens: null,
-      streamingContextTokens: null,
-      error: null
-    }))
+    const newStream = createActiveStream(conversationId, assistantMsgId)
+    set((s) => {
+      const nextActive = { ...s.activeStreams, [conversationId!]: newStream }
+      return {
+        conversations: s.conversations.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                title: isFirst ? makeTitle(trimmed) : c.title,
+                messages: [...c.messages, userMsg, placeholderMsg],
+                lastError: undefined,
+                updatedAt: Date.now()
+              }
+            : c
+        ),
+        activeStreams: nextActive,
+        ...(s.currentConversationId === conversationId ? projectStreamView(newStream) : {}),
+        error: null,
+      }
+    })
 
     await runStream(get as () => StoreState, set as SetState, conversationId)
   },
 
   regenerate: async () => {
     const state = get()
-    if (state.isStreaming) return
     const conversation = state.getCurrentConversation()
     if (!conversation || conversation.messages.length === 0) return
+    if (state.activeStreams[conversation.id]) return
 
     const msgs = [...conversation.messages]
     while (msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant') {
@@ -168,22 +165,14 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       timestamp: Date.now()
     }
 
+    const newStream = createActiveStream(conversation.id, assistantMsgId)
     set((s) => ({
       conversations: s.conversations.map((c) =>
-        c.id === conversation.id ? { ...c, messages: [...msgs, placeholderMsg], updatedAt: Date.now() } : c
+        c.id === conversation.id ? { ...c, messages: [...msgs, placeholderMsg], lastError: undefined, updatedAt: Date.now() } : c
       ),
-      isStreaming: true,
-      streamingContent: '',
-      streamingReasoning: '',
-      streamingSegments: [{ reasoning: '', content: '', toolCalls: [] }],
-      streamingConversationId: conversation.id,
-      streamingAssistantId: assistantMsgId,
-      streamingTokens: null,
-      streamingCacheHitTokens: null,
-      streamingCacheMissTokens: null,
-      streamingPromptTokens: null,
-      streamingContextTokens: null,
-      error: null
+      activeStreams: { ...s.activeStreams, [conversation.id]: newStream },
+      ...(s.currentConversationId === conversation.id ? projectStreamView(newStream) : {}),
+      error: null,
     }))
 
     await runStream(get as () => StoreState, set as SetState, conversation.id)

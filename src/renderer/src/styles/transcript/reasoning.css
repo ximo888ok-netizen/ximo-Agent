@@ -173,107 +173,318 @@
   animation: tlTailBreath 2s ease-in-out infinite;
 }
 
-/* ── TurnCollapse ── */
-.turn-collapse {
-  margin: 6px 0 10px;
+/* ── TurnCollapse — 图 1 极简无框左轨交错事件行 ──
+   正文与事件链按时间顺序自然穿插：
+   · 收起态：无外框、无胶囊底色，仅图标 + 语义短语 + 轻柔 ⌄ 指示，视觉轻盈零压迫；
+   · 展开态：一条 1.5px 浅色左竖轨 `|` 承接专用卡片（Diff / 终端 / 胶片条 / 思考链）；
+   · 末尾思考态：静默微光「正在思考」，不抢阅读注意力。 */
+@keyframes thinkingShimmer {
+  0%   { background-position: 180% 0; }
+  100% { background-position: -80% 0; }
 }
+
+.turn-collapse {
+  margin: 2px 0 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+}
+.turn-collapse--open {
+  margin: 4px 0 10px;
+}
+
 .turn-collapse__head {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 13px 5px 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-soft);
+  max-width: 100%;
+  padding: 4px 8px 4px 2px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.35;
+  font-size: 13px;
+  line-height: 1.45;
   cursor: pointer;
-  border-radius: 999px;
-  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
+  text-align: left;
+  transition: color var(--dur-fast) var(--ease-out-quart), background-color var(--dur-fast) var(--ease-out-quart);
 }
 .turn-collapse__head:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-DEFAULT);
+  background: var(--bg-hover-soft);
   color: var(--text-primary);
 }
 .turn-collapse__head:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--theme-color) 45%, transparent);
-  outline-offset: 2px;
+  outline: 2px solid color-mix(in srgb, var(--theme-color) 42%, transparent);
+  outline-offset: 1px;
 }
-.turn-collapse__done-icon {
+.turn-collapse__kind-icon {
   flex-shrink: 0;
   color: var(--text-muted);
+  opacity: 0.85;
+}
+.turn-collapse__spinner {
+  flex-shrink: 0;
+  color: var(--accent-fill, var(--theme-color));
+}
+.turn-collapse__error-icon {
+  flex-shrink: 0;
+  color: var(--state-error);
 }
 .turn-collapse__label {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 450;
+  color: var(--text-secondary);
   letter-spacing: -0.005em;
 }
-.turn-collapse__chevron {
+.turn-collapse--running .turn-collapse__label {
+  color: var(--text-primary);
+}
+.turn-collapse--has-error .turn-collapse__label {
+  color: var(--state-error);
+}
+.turn-collapse__head:hover .turn-collapse__label {
+  color: var(--text-primary);
+}
+.turn-collapse__meta {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
-  transition: transform 0.22s var(--ease-out-quart), color var(--dur-fast) ease;
+  opacity: 0.82;
+}
+.turn-collapse__chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.72;
+  transition: transform 0.2s var(--ease-out-quart), opacity var(--dur-fast) ease;
+}
+.turn-collapse__head:hover .turn-collapse__chevron {
+  opacity: 1;
 }
 .turn-collapse__chevron--open {
+  transform: rotate(180deg);
+}
+
+/* 末尾纯思考静默微光态（对应图 1 底部 `正在思考`） */
+.turn-collapse--thinking-tail {
+  margin: 6px 0 4px;
+}
+.turn-collapse--thinking-tail .turn-collapse__head {
+  padding: 2px 6px 2px 0;
+}
+.turn-collapse--thinking-tail .turn-collapse__label {
+  font-size: 13px;
+  font-weight: 450;
+  background: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--text-primary) 45%,
+    var(--text-muted) 90%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinkingShimmer 2.2s linear infinite;
+}
+
+/* 展开内容区：图 1 标志性的 1.5px 轻左竖轨 `|`，无厚重外框 */
+.turn-collapse__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: calc(100% - 8px);
+  margin: 3px 0 4px 8px;
+  padding: 2px 0 2px 14px;
+  border-left: 1.5px solid color-mix(in srgb, var(--border-DEFAULT, var(--border-subtle)) 82%, transparent);
+}
+.turn-collapse--running .turn-collapse__body {
+  border-left-color: color-mix(in srgb, var(--theme-color) 32%, var(--border-subtle));
+}
+.turn-collapse--has-error .turn-collapse__body {
+  border-left-color: color-mix(in srgb, var(--state-error) 36%, var(--border-subtle));
+}
+
+/* ── 过程面板内的聚焦式思考步骤 ── */
+.step-reasoning {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.step-reasoning__row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5.5px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.step-reasoning__row:hover {
+  background: var(--bg-hover-soft);
+  color: var(--text-secondary);
+}
+.step-reasoning__icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+.step-reasoning__tag {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.step-reasoning__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.step-reasoning__chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.2s var(--ease-out-quart);
+}
+.step-reasoning__chevron--open {
   transform: rotate(90deg);
 }
-/* 折叠头里的活动点 —— 收起时也能看出"还在跑" */
-.turn-collapse__live {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
+.step-reasoning__full {
+  margin: 2px 8px 6px 20px;
+  padding: 8px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--theme-color) 24%, var(--border-subtle));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* 当前正在输出的活跃思考：4 行聚焦实时视窗（~94px，顶部渐隐，不刷屏） */
+.step-reasoning--live {
+  margin: 3px 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--theme-color) 22%, var(--border-subtle));
+  background: var(--bg-surface);
+}
+.step-reasoning__live-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.step-reasoning__pulse {
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 999px;
   background: var(--accent-fill, var(--theme-color));
   animation: tlNodePulse 1.6s ease-in-out infinite;
 }
-
-.turn-collapse__body {
-  display: flex;
-  flex-direction: column;
+.step-reasoning__live-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-fill, var(--theme-color));
+}
+.step-reasoning__live-viewport {
+  max-height: 94px;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 22%, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 22%, black 100%);
+}
+.step-reasoning__live-viewport .reasoning-text {
   gap: 6px;
 }
-.turn-collapse__head + .turn-collapse__body {
-  margin-top: 8px;
+.step-reasoning__live-viewport .reasoning-text__p {
+  line-height: 1.6;
 }
-/* 收起时**真正**隐藏过程。
-   这条规则原先缺失 —— "折叠"只转了箭头，内容始终全量铺开，
-   于是整卷会话看起来全是过程，这也是"乱"的一个主要来源。 */
-.turn-collapse:not(.turn-collapse--open) .turn-collapse__body {
-  display: none;
+.step-reasoning__live-viewport .reasoning-text__p--tail {
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  animation: none;
+  color: var(--text-primary);
+}
+
+/* ── 过程旁白行（工具之间的过渡说明，归属过程区不污染最终回答） ── */
+.process-commentary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 10px 5px 9px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.process-commentary__bar {
+  width: 2px;
+  align-self: stretch;
+  margin: 3px 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 32%, transparent);
+  flex-shrink: 0;
+}
+.process-commentary__text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 注：内联推理的几何与限高统一由 `.reasoning-body` / `.reasoning-clamp` 承担（见上方），
    这里不再单独定义 —— 两条渲染路径共用同一套，才不会有左边缘差。 */
 
-/* ── 「正在思考」指示器 ──
-   只在当前唯一的活跃流上出现一次。原先每条空流式消息各渲染一份三点弹跳图，
-   几条并发就在会话里散出一排无意义的点。 */
+/* ── 「正在思考」首字等待指示器（与图 1 底部静默微光一致，无厚重胶囊框） ── */
 .msg-waiting {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-soft);
+  gap: 7px;
+  padding: 2px 0;
 }
 .msg-waiting__pulse {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  background: var(--accent-fill, var(--theme-color));
-  animation: tlNodePulse 1.5s ease-in-out infinite;
+  display: none;
 }
 .msg-waiting__text {
-  font-size: 12px;
-  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 450;
+  background: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--text-primary) 45%,
+    var(--text-muted) 90%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinkingShimmer 2.2s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tl-row__node,
   .turn-collapse__live,
+  .turn-collapse--thinking-tail .turn-collapse__label,
+  .msg-waiting__text,
   .msg-waiting__pulse,
   .reasoning-text__p--tail {
     animation: none;
+    color: var(--text-muted);
   }
 }

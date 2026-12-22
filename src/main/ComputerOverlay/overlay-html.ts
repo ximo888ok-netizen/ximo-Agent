@@ -2,8 +2,8 @@
  * overlay-html — 电脑操控全屏透明 Overlay 页面模板
  *
  * 包含：
- * - Codex 风格四边环境泛光（多层柔和内发光 + 四边流光扫边 + 状态色切换）
- * - 独立虚拟光标（丝滑缓动轨迹 + 动作标签胶囊 + 点击波纹 + 拖拽轨迹线）
+ * - 四边环境泛光（多层柔和内发光 + 四边流光扫边 + 状态色切换）
+ * - 独立虚拟光标（rAF 三次贝塞尔类人弧线轨迹 + Fitts 律快出慢落 + Canvas 渐隐流光尾迹 + 落地同步点击波纹）
  * - 底部悬浮状态胶囊（当前动作 + 自适应思考强度档位）
  * 所有元素 pointer-events: none，配合 Electron setIgnoreMouseEvents(true) 实现 100% 穿透。
  */
@@ -24,7 +24,7 @@ export function buildComputerOverlayHtml(): string {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
   }
 
-  /* ── 四边环境泛光（Codex / Apple Intelligence 风格） ── */
+  /* ── 四边环境泛光 ── */
   #edge-glow {
     position: fixed;
     inset: 0;
@@ -47,7 +47,6 @@ export function buildComputerOverlayHtml(): string {
     transition: border-color 240ms ease, box-shadow 240ms ease;
   }
 
-  /* 四边柔和流光渐变带 */
   .glow-edge {
     position: absolute;
     pointer-events: none;
@@ -110,26 +109,35 @@ export function buildComputerOverlayHtml(): string {
     100% { background-position: 0 200%; }
   }
 
-  /* ── 独立虚拟光标 ── */
+  /* ── Canvas 渐隐流光尾迹层 ── */
+  #trail-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 14;
+  }
+
+  /* ── 独立虚拟光标（由 rAF 贝塞尔曲线逐帧驱动，关闭 transform CSS 过渡） ── */
   #virtual-cursor {
     position: fixed;
     left: 0;
     top: 0;
     opacity: 0;
     will-change: transform, opacity;
-    transition:
-      transform var(--cursor-ms, 180ms) cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 180ms ease;
+    transition: opacity 180ms ease;
     pointer-events: none;
     z-index: 20;
   }
   #virtual-cursor.visible { opacity: 1; }
-  #virtual-cursor.clicking .cursor-svg { transform: scale(0.86); }
+  #virtual-cursor.clicking .cursor-svg { transform: scale(0.84) rotate(-4deg); }
 
   .cursor-svg {
     display: block;
     filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.45)) drop-shadow(0 0 10px rgba(99, 102, 241, 0.55));
-    transition: transform 90ms ease-out;
+    transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform-origin: 4px 3px;
   }
 
   .cursor-tag {
@@ -175,6 +183,7 @@ export function buildComputerOverlayHtml(): string {
     border: 2px solid #38bdf8;
     box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
     animation: rippleOut 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    z-index: 18;
   }
   @keyframes rippleOut {
     0% { transform: scale(0.45); opacity: 0.95; }
@@ -238,6 +247,7 @@ export function buildComputerOverlayHtml(): string {
     <div class="glow-edge right"></div>
   </div>
 
+  <canvas id="trail-canvas"></canvas>
   <svg id="fx-layer" width="100%" height="100%"></svg>
 
   <div id="virtual-cursor">
@@ -268,14 +278,160 @@ export function buildComputerOverlayHtml(): string {
   const pillEffort = document.getElementById('pill-effort');
   const pillAction = document.getElementById('pill-action');
   const fxLayer = document.getElementById('fx-layer');
+  const trailCanvas = document.getElementById('trail-canvas');
+  const trailCtx = trailCanvas.getContext('2d');
+
+  // HiDPI Canvas 适配
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    trailCanvas.width = Math.round(window.innerWidth * dpr);
+    trailCanvas.height = Math.round(window.innerHeight * dpr);
+    trailCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+
+  // ── 类人光标状态与轨迹参数 ──
+  const TRAIL_LIFETIME_MS = 380;
+  let curX = window.innerWidth * 0.5;
+  let curY = window.innerHeight * 0.5;
+  let hasPlaced = false;
+  let activeMode = 'observing';
+  let arcFlip = 1;
+  let anim = null;          // 当前正在运行的贝塞尔飞行动画
+  let trailPoints = [];     // { x, y, t }
+  let rafId = 0;
+
+  function modeTrailRgb() {
+    if (activeMode === 'turbo') return [34, 211, 238];
+    if (activeMode === 'acting') return [56, 189, 248];
+    return [129, 140, 248];
+  }
+
+  /** Fitts 定律类人加减速曲线：快速起步、自然中段滑行、落点柔和刹停 */
+  function easeHuman(t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const ballistic = 1 - Math.pow(1 - t, 3.15);
+    const smooth = t * t * (3 - 2 * t);
+    return ballistic * 0.72 + smooth * 0.28;
+  }
+
+  /** 构造带自然手腕微弧的三次贝塞尔控制点 */
+  function buildHumanBezier(x0, y0, x1, y1, baseMs) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4) {
+      return { x0, y0, c1x: x0, c1y: y0, c2x: x1, c2y: y1, x1, y1, dist, durationMs: 0 };
+    }
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    arcFlip = -arcFlip;
+    // 弧度随距离柔和增长并做上限钳制，既自然又不夸张绕远
+    const arcMag = Math.max(10, Math.min(58, dist * 0.13)) * (0.82 + Math.random() * 0.36) * arcFlip;
+    const c1x = x0 + dx * 0.28 + nx * arcMag;
+    const c1y = y0 + dy * 0.28 + ny * arcMag;
+    const c2x = x0 + dx * 0.76 + nx * (arcMag * 0.38);
+    const c2y = y0 + dy * 0.76 + ny * (arcMag * 0.38);
+    // 耗时按距离自适应缩放（近距离轻快、跨屏流畅）
+    const durationMs = Math.round(Math.max(70, Math.min(baseMs * 1.45, baseMs * (0.55 + dist / 850))));
+    return { x0, y0, c1x, c1y, c2x, c2y, x1, y1, dist, durationMs };
+  }
+
+  function evalCubic(b, u) {
+    const inv = 1 - u;
+    const inv2 = inv * inv;
+    const inv3 = inv2 * inv;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const x = inv3 * b.x0 + 3 * inv2 * u * b.c1x + 3 * inv * u2 * b.c2x + u3 * b.x1;
+    const y = inv3 * b.y0 + 3 * inv2 * u * b.c1y + 3 * inv * u2 * b.c2y + u3 * b.y1;
+    // 极微弱手部微颤（中段 <= 0.65px，落点严格收敛到 0 保证像素级精准）
+    const jitterAmp = Math.sin(Math.PI * u) * 0.65;
+    const jx = Math.sin(u * 17.3) * jitterAmp;
+    const jy = Math.cos(u * 13.7) * jitterAmp;
+    return { x: x + jx, y: y + jy };
+  }
+
+  function placeCursor(x, y) {
+    curX = x;
+    curY = y;
+    cursor.style.transform = 'translate3d(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px, 0)';
+  }
 
   function spawnRipple(x, y) {
     const el = document.createElement('div');
     el.className = 'click-ripple';
-    el.style.left = x + 'px';
-    el.style.top = y + 'px';
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 560);
+  }
+
+  function triggerClickVisual(x, y) {
+    cursor.classList.add('clicking');
+    spawnRipple(x, y);
+    setTimeout(() => cursor.classList.remove('clicking'), 140);
+  }
+
+  function renderTrail(now) {
+    trailCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    trailPoints = trailPoints.filter((p) => now - p.t <= TRAIL_LIFETIME_MS);
+    if (trailPoints.length < 2) return;
+
+    const [r, g, b] = modeTrailRgb();
+    trailCtx.lineCap = 'round';
+    trailCtx.lineJoin = 'round';
+
+    for (let i = 1; i < trailPoints.length; i++) {
+      const p0 = trailPoints[i - 1];
+      const p1 = trailPoints[i];
+      const age = (now - p1.t) / TRAIL_LIFETIME_MS;
+      const life = Math.max(0, 1 - age);
+      const ratio = i / (trailPoints.length - 1);
+      const alpha = life * life * (0.12 + 0.55 * ratio);
+      const width = 1.2 + 3.4 * ratio * life;
+
+      trailCtx.beginPath();
+      trailCtx.moveTo(p0.x + 4, p0.y + 3);
+      trailCtx.lineTo(p1.x + 4, p1.y + 3);
+      trailCtx.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + alpha.toFixed(3) + ')';
+      trailCtx.lineWidth = width;
+      trailCtx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',' + (alpha * 0.85).toFixed(3) + ')';
+      trailCtx.shadowBlur = 8 * life;
+      trailCtx.stroke();
+    }
+    trailCtx.shadowBlur = 0;
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (anim) {
+      const rawT = anim.bezier.durationMs <= 0 ? 1 : Math.min(1, (now - anim.startAt) / anim.bezier.durationMs);
+      const u = easeHuman(rawT);
+      const pt = rawT >= 1 ? { x: anim.bezier.x1, y: anim.bezier.y1 } : evalCubic(anim.bezier, u);
+      placeCursor(pt.x, pt.y);
+      trailPoints.push({ x: pt.x, y: pt.y, t: now });
+      if (trailPoints.length > 72) trailPoints.shift();
+
+      if (rawT >= 1) {
+        const shouldClick = anim.clickOnArrive;
+        const endX = anim.bezier.x1;
+        const endY = anim.bezier.y1;
+        anim = null;
+        if (shouldClick) triggerClickVisual(endX, endY);
+      }
+    }
+
+    renderTrail(now);
+    if (anim || trailPoints.length >= 2) {
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function ensureLoop() {
+    if (!rafId) rafId = requestAnimationFrame(tick);
   }
 
   function drawDragPath(points) {
@@ -301,12 +457,15 @@ export function buildComputerOverlayHtml(): string {
       edgeGlow.classList.remove('visible');
       cursor.classList.remove('visible');
       statusPill.classList.remove('visible');
+      anim = null;
+      trailPoints = [];
+      trailCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       return;
     }
 
-    if (payload.mode) document.body.setAttribute('data-mode', payload.mode);
-    if (typeof payload.cursorMs === 'number') {
-      document.documentElement.style.setProperty('--cursor-ms', payload.cursorMs + 'ms');
+    if (payload.mode) {
+      activeMode = payload.mode;
+      document.body.setAttribute('data-mode', payload.mode);
     }
 
     if (payload.showGlow !== false) edgeGlow.classList.add('visible');
@@ -320,15 +479,33 @@ export function buildComputerOverlayHtml(): string {
     }
 
     if (payload.showCursor !== false && typeof payload.x === 'number' && typeof payload.y === 'number') {
-      cursor.style.transform = 'translate3d(' + Math.round(payload.x) + 'px, ' + Math.round(payload.y) + 'px, 0)';
+      const targetX = payload.x;
+      const targetY = payload.y;
+      const baseMs = typeof payload.cursorMs === 'number' ? payload.cursorMs : 165;
       cursor.classList.add('visible');
-      if (payload.click) {
-        cursor.classList.add('clicking');
-        spawnRipple(payload.x, payload.y);
-        setTimeout(() => cursor.classList.remove('clicking'), 140);
+
+      if (!hasPlaced) {
+        hasPlaced = true;
+        placeCursor(targetX, targetY);
+        if (payload.click) triggerClickVisual(targetX, targetY);
+      } else {
+        const bezier = buildHumanBezier(curX, curY, targetX, targetY, baseMs);
+        if (bezier.durationMs <= 0) {
+          placeCursor(targetX, targetY);
+          if (payload.click) triggerClickVisual(targetX, targetY);
+        } else {
+          anim = {
+            bezier,
+            startAt: performance.now(),
+            clickOnArrive: Boolean(payload.click),
+          };
+          trailPoints.push({ x: curX, y: curY, t: performance.now() });
+          ensureLoop();
+        }
       }
     } else if (payload.showCursor === false) {
       cursor.classList.remove('visible');
+      anim = null;
     }
 
     if (Array.isArray(payload.dragPath) && payload.dragPath.length >= 2) {

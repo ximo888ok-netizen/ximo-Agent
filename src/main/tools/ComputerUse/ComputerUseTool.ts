@@ -167,7 +167,7 @@ export class ComputerUseTool implements Tool {
           items: { type: 'string' }
         },
         // wait 参数
-        until: { type: 'string', description: 'wait: 条件方向 present(出现)/absent(消失)', enum: ['present', 'absent'], default: 'present' },
+        until: { type: 'string', description: 'wait: 条件方向 present(出现)/absent(消失)/change(原生引擎事件驱动等待画面变化稳定)', enum: ['present', 'absent', 'change'], default: 'present' },
         timeoutMs: { type: 'number', description: 'wait: 超时毫秒数', default: 10000 },
         // 通用
         stateId: { type: 'string', description: 'UI 状态 ID（observe 返回），用于引用绑定', default: '' },

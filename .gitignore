@@ -31,6 +31,8 @@ deliverables/
 # 运行时大文件（不入库，按需下载）
 # 语音模型: npm run download-whisper
 resources/whisper-tiny/
+# 内置便携 PowerShell 7: npm run download-pwsh
+resources/pwsh/
 # OfficeCLI 二进制（跨平台无扩展名版本）
 resources/officecli/officecli
 
@@ -40,6 +42,8 @@ src/renderer/src/components/design/ui-components-precompiled.json
 
 # 群友增强版源码（仅参考，不入库）
 ximo-Agent-Furnace/
+# Freefall 参考仓库（仅参考，不入库）
+freefall-main/
 
 # 审计脚本临时输出
 scripts/check-*.txt

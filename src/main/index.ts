@@ -108,6 +108,7 @@ app.on('before-quit', (event) => {
         import('./tools/ComputerUse/AppIsolation/AppIsolationManager').then(({ appIsolationManager }) => appIsolationManager.releaseAll()),
         import('./ComputerHistory/history-store').then(({ computerHistoryStore }) => computerHistoryStore.dispose()),
         import('./ipc/mcp-session').then(({ invalidateMcpSession }) => invalidateMcpSession()),
+        import('./tools/Terminal/BackgroundProcessManager').then(({ backgroundProcessManager }) => backgroundProcessManager.disposeAll()),
       ]),
       new Promise((r) => setTimeout(r, 4_000)),
     ])
@@ -116,9 +117,12 @@ app.on('before-quit', (event) => {
 })
 
 app.on('window-all-closed', () => {
-  // 关闭 pi-computer-use Helper 与全屏泛光 Overlay
+  // 关闭桌面操控原生引擎、常驻隔离舱 Worker、Pi Helper 与全屏泛光 Overlay
+  import('./tools/ComputerUse/DesktopEngineBridge').then(({ desktopEngineBridge }) => desktopEngineBridge.dispose()).catch(() => {})
+  import('./tools/ComputerUse/AppIsolation/PersistentWin32Worker').then(({ persistentWin32Worker }) => persistentWin32Worker.dispose()).catch(() => {})
   import('./tools/ComputerUse/PiBridge').then(({ piBridge }) => piBridge.dispose()).catch(() => {})
   import('./ComputerOverlay/overlay-manager').then(({ computerOverlay }) => computerOverlay.dispose()).catch(() => {})
+  import('./tools/Terminal/BackgroundProcessManager').then(({ backgroundProcessManager }) => backgroundProcessManager.disposeAll()).catch(() => {})
   if (process.platform !== 'darwin') {
     app.quit()
   }

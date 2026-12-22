@@ -1,211 +1,94 @@
 import { spawn, type ChildProcess } from 'child_process'
 import { existsSync, statSync } from 'fs'
-import { join, resolve as resolvePath } from 'path'
+import { resolve as resolvePath } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
+import { CommandWhitelist } from './CommandWhitelist'
+import {
+  buildShellSpawnSpec,
+  chooseShellForCommand,
+  describeShellEnvironment,
+  getTaskkillPath,
+  type RequestedShell,
+} from './ShellDetector'
+import { backgroundProcessManager } from './BackgroundProcessManager'
 
-/** 可靠解析 Windows PowerShell / taskkill 绝对路径，避免 Electron 继承精简 PATH 时报 spawn ENOENT */
-function resolveWindowsExecutable(candidates: string[], fallback: string): string {
-  for (const p of candidates) {
-    if (p && existsSync(p)) return p
-  }
-  return fallback
-}
-
-function getWindowsShellPath(): string {
-  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
-  return resolveWindowsExecutable(
-    [
-      join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'),
-    ],
-    'powershell.exe'
-  )
-}
-
-function getTaskkillPath(): string {
-  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
-  return resolveWindowsExecutable([join(sysRoot, 'System32', 'taskkill.exe')], 'taskkill')
-}
+export { CommandWhitelist } from './CommandWhitelist'
 
 /**
- * CommandWhitelist — 安全命令白名单
- * 仅允许白名单内的命令执行，拦截危险操作
- */
-export class CommandWhitelist {
-  // 允许的命令前缀（非完整命令，只是前缀匹配）
-  private static allowedPrefixes = [
-    'node', 'npm', 'npx', 'yarn', 'pnpm', 'bun',
-    'python', 'python3', 'pip', 'pip3', 'uv', 'pytest',
-    'go', 'cargo', 'rustc', 'rustup',
-    'java', 'javac', 'mvn', 'gradle',
-    'git', 'gh', 'docker', 'kubectl', 'helm', 'make', 'cmake', 'wsl',
-    'ls', 'dir', 'cat', 'head', 'tail', 'echo', 'pwd', 'cd',
-    'type', 'whoami', 'hostname', 'date', 'time', 'where', 'which', 'findstr', 'tree', 'rg', 'fd', 'chcp',
-    'mkdir', 'touch', 'cp', 'mv', 'rm', 'rmdir',
-    'find', 'grep', 'sort', 'wc', 'uniq',
-    'curl', 'wget', 'ping', 'netstat', 'ipconfig', 'tasklist', 'systeminfo',
-    'chmod', 'chown',
-    'tsc', 'eslint', 'prettier', 'jest', 'vitest', 'tsx',
-    'dotnet', 'msbuild',
-    'powershell', 'pwsh', 'cmd',
-    // 安全只读/常规 PowerShell cmdlet（破坏性操作由 blockedPatterns 拦截）
-    'get-childitem', 'get-content', 'get-psdrive', 'test-path', 'select-string',
-    'get-item', 'get-itemproperty', 'get-location', 'set-location', 'measure-object',
-    'get-process', 'get-service', 'where-object', 'select-object', 'sort-object',
-    'format-table', 'format-list', 'new-item', 'copy-item', 'move-item', 'out-string',
-  ]
-
-  // 禁止的命令模式
-  private static blockedPatterns = [
-    /rm\s+-rf\s+\//,
-    /rm\s+-rf\s+~/,
-    /rm\s+-rf\s+\*$/,
-    /dd\s+if=/,
-    /mkfs\./,
-    />\s*\/dev\//,
-    /:\(\)\s*\{/,
-    /chmod\s+777/,
-    /format\s+\w:/i,
-    /del\s+\/f\s+\/s/,
-    /shutdown/,
-    /reboot/,
-    /taskkill\s+\/f\s+\/im\s+explorer/i,
-    // 增强拦截 — 防止更多危险操作
-    /rm\s+-rf\s+\.\.?\/?$/,         // rm -rf .. 或 rm -rf ../
-    /rm\s+-rf\s+\.\/?$/,            // rm -rf . 或 rm -rf ./
-    /git\s+push\s+.*--force/i,       // git push --force
-    /git\s+push\s+.*-f\b/i,          // git push -f
-    /git\s+reset\s+--hard/i,         // git reset --hard（可能丢失未提交工作）
-    /\bcrontab\s+-r/i,              // 删除 crontab
-    /\bioreg\b/i,                    // macOS 系统注册表
-    /\bnvram\b/i,                    // NVRAM 操作
-    /\bdefaults\s+write\s+com\.apple/i,  // macOS 系统默认修改
-    /reg\s+delete\s+.*\/f/i,        // Windows 注册表删除
-    /reg\s+add/i,                    // Windows 注册表添加
-    /\bnet\s+user\s+.*\/delete/i,    // 删除 Windows 用户
-    /\bnet\s+localgroup/i,           // 修改 Windows 本地组
-    /\bsudo\s+rm\s+-rf/i,           // sudo rm -rf
-    /\bcurl\s+.*\|\s*(bash|sh|zsh)/i, // curl | shell 远程执行
-    /\bwget\s+.*\|\s*(bash|sh|zsh)/i, // wget | shell 远程执行
-    /\bexec\s+<\s*\/dev\//i,         // exec < /dev/ 管道重定向
-    /\bkill\s+-9\s+1\b/i,            // kill -9 1 (init 进程)
-    /\bkillall\s+-9\b/i,             // killall -9
-    /\bpkill\s+-9\b/i,               // pkill -9
-    /\bbase64\s+-d\s+.*\|\s*(bash|sh)/i, // base64 解码后管道执行
-    /\beval\s+\$/i,                   // eval $ 变量执行
-    /\b__import__\b/i,                // Python 危险导入
-    /\bos\.system\s*\(/i,             // Python os.system 调用
-    /\bsubprocess\.call\s*\(\s*['"]sh/i,  // Python subprocess 调用 shell
-    // PowerShell 破坏性命令拦截
-    /\bremove-item\b.*(-recurse|-r)\b.*(\b[a-z]:\\?\s*$|~|\/\s*$|\.\.?\\?\s*$)/i,
-    /\b(format-volume|clear-disk|stop-computer|restart-computer)\b/i,
-    /\b(invoke-webrequest|irm|iwr|curl|wget)\b.*\|\s*(invoke-expression|iex)\b/i,
-  ]
-
-  static async isAllowed(command: string): Promise<{ allowed: boolean; reason?: string }> {
-    const trimmed = command.trim()
-
-    // 检查禁止模式
-    for (const pattern of this.blockedPatterns) {
-      if (pattern.test(trimmed)) {
-        return { allowed: false, reason: `命令匹配禁止模式：${pattern}` }
-      }
-    }
-
-    // 跳过前置环境变量赋值（如 NODE_ENV=test npm test），提取实际命令名
-    const tokens = trimmed.split(/\s+/)
-    let cmdToken = ''
-    for (const tok of tokens) {
-      if (/^[A-Za-z_]\w*=\S*$/.test(tok)) continue
-      cmdToken = tok
-      break
-    }
-    const firstWord = cmdToken.replace(/^['"]|['"]$/g, '').toLowerCase()
-    if (!firstWord) {
-      return { allowed: false, reason: '空命令' }
-    }
-
-    for (const prefix of this.allowedPrefixes) {
-      if (firstWord === prefix || firstWord.startsWith(prefix + '.')) {
-        return { allowed: true }
-      }
-    }
-
-    // 允许本地路径引用的可执行文件（如 "./node_modules/.bin/eslint"）
-    // 但必须验证文件确实存在且以白名单中的命令名结尾，防止 "C:\恶意脚本.exe" 等绕过
-    if (firstWord.includes('/') || firstWord.includes('\\')) {
-      const { existsSync } = await import('fs')
-      const { resolve, basename } = await import('path')
-      const resolved = resolve(firstWord)
-      const baseName = basename(resolved).toLowerCase()
-      // 检查最终可执行文件名是否在白名单中
-      const isWhitelisted = this.allowedPrefixes.some(
-        (prefix) => baseName === prefix || baseName.startsWith(prefix + '.')
-      )
-      if (isWhitelisted && existsSync(resolved)) {
-        return { allowed: true }
-      }
-      return { allowed: false, reason: `路径引用的命令 "${firstWord}" 不在白名单中或文件不存在` }
-    }
-
-    return { allowed: false, reason: `命令 "${firstWord}" 不在白名单中` }
-  }
-}
-
-/**
- * TerminalExecTool — 执行系统终端命令
- * 支持超时控制和取消，受白名单限制
+ * TerminalExecTool — 升级版跨平台双轨终端工具
+ *
+ * 核心能力：
+ * - Windows 自动双轨路由：POSIX 命令走 sill / Git Bash / BusyBox（含 MSYS_NO_PATHCONV=1），
+ *   PowerShell cmdlet / 系统管理命令走 PowerShell 7 (pwsh) → PS 5.1 兜底
+ * - 全链路 stdin / Base64 免转义执行，彻底杜绝内联 python -c / node -e / 正则引号被吞
+ * - 支持 `background: true` 后台运行开发服务器，配合 `terminal_output` / `terminal_kill` 零阻塞
+ * - 引号感知分段安全白名单，支持 `&&` / `||` / `;` / `|` 与多行脚本
  */
 export class TerminalExecTool implements Tool {
   readonly definition: ToolDefinition = {
     name: 'terminal_exec',
     description:
-      '执行系统终端命令。支持超时控制（默认 60s，最大 300s）。仅允许白名单内的安全命令。用于编译代码、运行测试、安装依赖、执行脚本等场景。命令结果包含 stdout、stderr 和退出码。',
+      `执行系统终端命令。当前环境：${describeShellEnvironment()}。` +
+      '命令经 stdin / Base64 直传，无需手动转义外层引号，支持 && / 管道 / 多行内联脚本（如 python -c / node -e）。' +
+      '默认超时 60s（最大 300s）。启动开发服务器或监听进程请设 background=true，随后用 terminal_output 查看日志、terminal_kill 停止。',
     parameters: {
       type: 'object',
       properties: {
         command: {
           type: 'string',
-          description: '要执行的终端命令（单行）'
+          description: '要执行的终端命令（支持 && / 管道 / 多行命令，无需套一层 powershell -Command）',
         },
         cwd: {
           type: 'string',
           description: '工作目录，默认为当前项目目录',
-          default: '.'
+          default: '.',
         },
         timeout: {
           type: 'number',
-          description: '超时秒数，默认 60s，最大 300s',
-          default: 60
-        }
+          description: '超时秒数，默认 60s，最大 300s（仅前台模式生效）',
+          default: 60,
+        },
+        shell: {
+          type: 'string',
+          enum: ['auto', 'bash', 'pwsh', 'cmd'],
+          description: '可选执行壳：auto（默认智能双轨路由）、bash（强制 POSIX）、pwsh（强制 PowerShell 7/5.1）、cmd',
+          default: 'auto',
+        },
+        background: {
+          type: 'boolean',
+          description: '是否后台运行（适合 npm run dev / uvicorn 等常驻服务，立即返回 jobId 而不阻塞），默认 false',
+          default: false,
+        },
       },
-      required: ['command']
-    }
+      required: ['command'],
+    },
   }
 
   async execute(
     toolCall: ToolCall,
     onChunk?: (chunk: StreamChunk) => void,
     signal?: AbortSignal,
-    context?: ToolContext
+    context?: ToolContext,
   ): Promise<ToolResult> {
     const command = (toolCall.arguments.command as string) || ''
     const cwd = (toolCall.arguments.cwd as string) || '.'
     const timeout = Math.min((toolCall.arguments.timeout as number) || (context?.terminalTimeout ?? 60), 300)
     const outputLimit = context?.terminalOutputLimit ?? 50000
+    const requestedShell = ((toolCall.arguments.shell as string) || 'auto') as RequestedShell
+    const background = Boolean(toolCall.arguments.background)
 
-    if (!command) {
+    if (!command.trim()) {
       return this.error(toolCall.id, '缺少 command 参数')
     }
 
-    // 安全检查
+    // 分段安全白名单检查
     const check = await CommandWhitelist.isAllowed(command)
     if (!check.allowed) {
       return this.error(toolCall.id, `${check.reason}\n\n命令已拦截。如需执行此命令，请联系管理员或手动在终端执行。`)
     }
 
-    // 启动前校验 cwd 是否存在，避免 Windows spawn 抛出误导性的 "spawn powershell.exe ENOENT"
+    // 启动前校验 cwd 是否存在，避免 Windows spawn 抛出误导性的 ENOENT
     const resolvedCwd = resolvePath(cwd)
     try {
       if (!existsSync(resolvedCwd) || !statSync(resolvedCwd).isDirectory()) {
@@ -215,29 +98,59 @@ export class TerminalExecTool implements Tool {
       return this.error(toolCall.id, `无法访问工作目录：${resolvedCwd}`)
     }
 
+    const chosenShell = chooseShellForCommand(command, requestedShell)
+    const spawnSpec = buildShellSpawnSpec(command, chosenShell)
+
     onChunk?.({ toolStatus: 'calling', toolName: 'terminal_exec' })
 
+    // 后台常驻模式：交由 BackgroundProcessManager 托管并立即返回 jobId + 首屏日志
+    if (background) {
+      const { snapshot, initialStdout, initialStderr } = await backgroundProcessManager.startJob({
+        command,
+        cwd: resolvedCwd,
+        spec: spawnSpec,
+      })
+
+      let content = `🚀 已在后台启动进程（\`${snapshot.jobId}\`）\n`
+      content += `- **Shell**: ${snapshot.shellLabel} | **PID**: ${snapshot.pid ?? '-'} | **状态**: ${snapshot.status}`
+      if (snapshot.exitCode !== null) content += ` (exit ${snapshot.exitCode})`
+      content += `\n- **目录**: \`${resolvedCwd}\`\n`
+      content += `- 后续可用 \`terminal_output(jobId="${snapshot.jobId}")\` 查看日志，\`terminal_kill(jobId="${snapshot.jobId}")\` 停止进程。\n`
+      if (initialStdout || initialStderr) {
+        content += `\n\`\`\`\n> ${command}\n`
+        if (initialStdout) content += `${initialStdout}\n`
+        if (initialStderr) content += `[stderr]\n${initialStderr}\n`
+        content += '```'
+      }
+
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'terminal_exec',
+        content,
+        success: snapshot.status === 'running' || snapshot.exitCode === 0,
+        displayType: 'code',
+        metadata: {
+          command,
+          cwd: resolvedCwd,
+          shell: chosenShell.flavor,
+          shellLabel: chosenShell.label,
+          background: true,
+          jobId: snapshot.jobId,
+          pid: snapshot.pid,
+          exitCode: snapshot.exitCode,
+        },
+        requiresConfirmation: true,
+        confirmationMessage: `即将在后台执行命令：${command}`,
+      }
+    }
+
+    // 前台同步等待模式
     return new Promise<ToolResult>((resolve) => {
       const startTime = Date.now()
-      const isWin = process.platform === 'win32'
-      const shell = isWin ? getWindowsShellPath() : '/bin/bash'
-      // Windows: 强制 UTF-8 输出编码，避免 GBK 乱码
-      const encodingPrefix = isWin
-        ? 'chcp 65001 > $null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; '
-        : ''
-      const shellArgs = isWin ? ['-NoProfile', '-Command', encodingPrefix + command] : ['-c', command]
-
-      const child: ChildProcess = spawn(shell, shellArgs, {
+      const child: ChildProcess = spawn(spawnSpec.executable, spawnSpec.args, {
         cwd: resolvedCwd,
         windowsHide: true,
-        env: {
-          ...process.env,
-          FORCE_COLOR: '0',
-          NO_COLOR: '1',
-          PYTHONIOENCODING: 'utf-8',
-          PYTHONUTF8: '1',
-          LANG: 'en_US.UTF-8'
-        }
+        env: spawnSpec.env,
       })
 
       let stdout = ''
@@ -248,7 +161,9 @@ export class TerminalExecTool implements Tool {
       let timeoutGraceTimer: ReturnType<typeof setTimeout> | null = null
 
       const killTree = (): void => {
-        child.kill('SIGTERM')
+        try {
+          child.kill('SIGTERM')
+        } catch { /* ignore */ }
         if (process.platform === 'win32' && child.pid) {
           const killer = spawn(getTaskkillPath(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
           killer.on('error', () => { /* 忽略 taskkill 异常防止未捕获崩溃 */ })
@@ -266,14 +181,20 @@ export class TerminalExecTool implements Tool {
         resolve(result)
       }
 
-      // 实时流式输出 — 500ms 节流 + dirty flag 避免无效发送
+      // 通过 stdin 原样喂入命令，彻底免除引号转义损耗
+      if (spawnSpec.stdinPayload !== null && child.stdin) {
+        child.stdin.on('error', () => { /* 忽略子进程提前退出导致的 EPIPE */ })
+        child.stdin.end(spawnSpec.stdinPayload, 'utf-8')
+      }
+
+      // 实时流式输出 — 500ms 节流 + dirty flag
       const streamInterval = setInterval(() => {
         if (streamDirty && (stdout || stderr)) {
           streamDirty = false
           onChunk?.({
             toolStatus: 'calling',
             toolName: 'terminal_exec',
-            content: `[实时输出]\n${stdout.slice(-2000)}${stderr ? '\n[stderr]\n' + stderr.slice(-1000) : ''}`
+            content: `[实时输出 · ${chosenShell.label}]\n${stdout.slice(-2000)}${stderr ? '\n[stderr]\n' + stderr.slice(-1000) : ''}`,
           })
         }
       }, 500)
@@ -313,15 +234,14 @@ export class TerminalExecTool implements Tool {
         let content = `\`\`\`\n> ${command}\n`
         if (output) content += `${output}\n`
         if (errOutput) content += `[stderr]\n${errOutput}\n`
-        content += `\`\`\`\n\n**退出码**: ${code} | **耗时**: ${duration}s`
+        content += `\`\`\`\n\n**退出码**: ${code} | **耗时**: ${duration}s | **Shell**: ${chosenShell.label}`
         if (killed) content += ` | **状态**: 超时或被取消`
 
-        // 命令执行失败时，自动引导 AI 分析错误并修复
         if (code !== 0 && !killed && errOutput) {
           content += `\n\n⚠️ **命令执行失败，请分析上方错误输出并修复：**\n`
-          content += `- 如果是编译错误，请用 file_read 读取报错文件的相关行（用 startLine/endLine 参数），然后用 file_edit 修复\n`
+          content += `- 如果是编译或语法错误，请用 file_read 定位相关行并用 file_edit 修复\n`
           content += `- 如果是依赖缺失，请用 dependency_check 安装缺失的包\n`
-          content += `- 如果是语法错误，请定位具体文件和行号后修复\n`
+          content += `- 如果命令需要 PowerShell 或 Bash 专有语法，可通过 shell="pwsh" 或 shell="bash" 显式指定\n`
           content += `- 修复后请重新执行命令验证`
         }
 
@@ -331,17 +251,24 @@ export class TerminalExecTool implements Tool {
           content,
           success: code === 0 && !killed,
           displayType: 'code',
-          metadata: { command, cwd, exitCode: code, duration, killed },
+          metadata: {
+            command,
+            cwd: resolvedCwd,
+            shell: chosenShell.flavor,
+            shellLabel: chosenShell.label,
+            exitCode: code,
+            duration,
+            killed,
+          },
           requiresConfirmation: true,
-          confirmationMessage: `即将执行命令：${command}`
+          confirmationMessage: `即将执行命令：${command}`,
         })
       })
 
       child.on('error', (err: Error) => {
-        finish(this.error(toolCall.id, `命令执行失败：${err.message}`))
+        finish(this.error(toolCall.id, `命令执行失败（${chosenShell.label}）：${err.message}`))
       })
 
-      // 超时处理
       const timeoutHandle = setTimeout(() => {
         if (!finished) {
           killTree()
@@ -350,19 +277,26 @@ export class TerminalExecTool implements Tool {
               finish({
                 toolCallId: toolCall.id,
                 toolName: 'terminal_exec',
-                content: `\`\`\`\n> ${command}\n\n**状态**: 执行超时（${timeout}s），进程未正常退出，已强制终止`,
+                content: `\`\`\`\n> ${command}\n\n**状态**: 执行超时（${timeout}s），进程未正常退出，已强制终止（若为开发服务器，请使用 background=true 启动）`,
                 success: false,
                 displayType: 'code',
-                metadata: { command, cwd: resolvedCwd, exitCode: null, duration: ((Date.now() - startTime) / 1000).toFixed(1), killed: true },
+                metadata: {
+                  command,
+                  cwd: resolvedCwd,
+                  shell: chosenShell.flavor,
+                  shellLabel: chosenShell.label,
+                  exitCode: null,
+                  duration: ((Date.now() - startTime) / 1000).toFixed(1),
+                  killed: true,
+                },
                 requiresConfirmation: true,
-                confirmationMessage: `即将执行命令：${command}`
+                confirmationMessage: `即将执行命令：${command}`,
               })
             }
           }, 5_000)
         }
       }, timeout * 1000)
 
-      // 支持 AbortSignal 取消
       if (signal) {
         signal.addEventListener('abort', onAbort, { once: true })
       }

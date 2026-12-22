@@ -1,25 +1,30 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react'
 
-/** 折叠后的限高（px）—— 超过这么多才出现「展开」 */
+/** 独立面板折叠后的限高（px）—— 超过这么多才出现「展开」 */
 const CLAMP_PX = 320
 
 /**
  * 推理正文渲染 —— 把一段裸文本切成段落，并高亮「正在写的那一段」。
- *
- * 为什么要切段落：
- * 推理输出是模型边想边吐的连续文本，`white-space: pre-wrap` 直接渲染会得到
- * 一整屏没有节奏的灰字 —— 段落边界完全看不出来。切成 <p> 之后：
- *   · 段落之间有了真实间距，读起来有呼吸
- *   · 可以只给**最后一段**加"正在写"的标记，让用户看见流式进展落在哪
- *
- * 段落切分启发式：优先按空行切；若整段没有空行（模型偶尔会一行到底），
- * 退回按单换行切 —— 否则会退化成一整块，失去节奏。
  */
 export function splitReasoningParagraphs(text: string): string[] {
   const byBlank = text.split(/\n{2,}/)
   if (byBlank.length > 1) return byBlank.map((s) => s.trim()).filter(Boolean)
   return text.split(/\n/).map((s) => s.trim()).filter(Boolean)
+}
+
+/** 从一段思考文本提炼单行可读摘要（用于已完成思考的自动微缩行） */
+export function summarizeReasoningTitle(text: string): string {
+  const lines = text
+    .split('\n')
+    .map((l) => l.replace(/^[#>*\-+\d.\s`]+/, '').trim())
+    .filter((l) => l.length >= 2)
+  const first = lines[0] ?? text.replace(/\s+/g, ' ').trim()
+  if (!first) return '已完成思考'
+  // 截取第一句或前 44 字
+  const sentenceEnd = first.search(/[。！？!?；;]/)
+  const picked = sentenceEnd >= 6 && sentenceEnd <= 44 ? first.slice(0, sentenceEnd) : first
+  return picked.length > 44 ? `${picked.slice(0, 43)}…` : picked
 }
 
 export function ReasoningText({ text, running }: { text: string; running?: boolean }): React.ReactElement | null {
@@ -44,19 +49,76 @@ export function ReasoningText({ text, running }: { text: string; running?: boole
 }
 
 /**
- * 思考链正文容器 —— **限高 + 可展开**，且**不引入内部滚动条**。
- *
- * 为什么不用 `overflow-y: auto`：
- * 外层会话区本身就在滚动，内部再套一个滚动条会形成嵌套滚动 ——
- * 滚轮该滚哪一层变得不可预期，长思考链读起来很别扭。
- * 这里改成：限高 + `overflow: hidden` + 底部渐隐，
- * 溢出只作为一个"还有内容"的信号，要看全就点展开。
- *
- * 两个细节：
- * · **渐隐用 mask 而不是背景色渐变** —— 会话区底下是玻璃/渐变背景，
- *   用某个具体色值做渐变会在不同主题、不同背景图下露馅；mask 直接把内容淡出，与背景无关。
- * · **流式期间自动跟随底部** —— 限高后新内容会落在可视区之外，
- *   `overflow: hidden` 的元素依然可以程序化设 `scrollTop`，于是能"贴住最新"而不出现滚动条。
+ * 过程面板内的聚焦式思考步骤：
+ * - 进行中（running）：4 行聚焦实时视窗（~92px，顶部柔和渐隐，自动贴底），看清当下思考而不刷屏；
+ * - 已完成（!running）：自动微缩成单行可展开摘要（~28px），点击才展开完整思考链，彻底告别灰字瀑布墙。
+ */
+export function CompactReasoningStep({
+  text,
+  running,
+  stepIndex,
+}: {
+  text: string
+  running?: boolean
+  stepIndex?: number
+}): React.ReactElement | null {
+  const [expanded, setExpanded] = useState(false)
+  const liveBoxRef = useRef<HTMLDivElement>(null)
+  const trimmed = text.trim()
+
+  useLayoutEffect(() => {
+    const el = liveBoxRef.current
+    if (!el || !running) return
+    el.scrollTop = el.scrollHeight
+  }, [trimmed, running])
+
+  if (!trimmed) return null
+
+  const summary = summarizeReasoningTitle(trimmed)
+
+  if (running) {
+    return (
+      <div className="step-reasoning step-reasoning--live">
+        <div className="step-reasoning__live-head">
+          <span className="step-reasoning__pulse" aria-hidden />
+          <span className="step-reasoning__live-label">
+            {stepIndex ? `正在思考 · 第 ${stepIndex} 步` : '正在思考'}
+          </span>
+        </div>
+        <div ref={liveBoxRef} className="step-reasoning__live-viewport">
+          <ReasoningText text={trimmed} running={true} />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className={`step-reasoning${expanded ? ' step-reasoning--expanded' : ''}`}>
+      <button
+        type="button"
+        className="step-reasoning__row"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+      >
+        <Sparkles size={12} className="step-reasoning__icon" aria-hidden />
+        <span className="step-reasoning__tag">思考</span>
+        <span className="step-reasoning__summary">{summary}</span>
+        <ChevronRight
+          size={11}
+          className={`step-reasoning__chevron${expanded ? ' step-reasoning__chevron--open' : ''}`}
+        />
+      </button>
+      {expanded && (
+        <div className="step-reasoning__full">
+          <ReasoningText text={trimmed} running={false} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 独立思考链正文容器（用于非 TurnCollapse 独立推理面板场景）
  */
 export function ReasoningBody({ text, running }: { text: string; running?: boolean }): React.ReactElement | null {
   const clampRef = useRef<HTMLDivElement>(null)
@@ -64,19 +126,11 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
   const [expanded, setExpanded] = useState(false)
   const [overflowing, setOverflowing] = useState(false)
 
-  // 量的是**内层**（不受限高影响）的真实高度，所以展开后按钮不会自己消失。
-  //
-  // ⚠️ 必须用 ResizeObserver 持续测量，不能只在 text 变化时量一次：
-  // 切换会话再切回来时，首次测量可能发生在元素**尚未完成布局**（或被隐藏）的时刻，
-  // scrollHeight 会偏小 ⇒ 判定"没溢出"；而 text 之后不再变化 ⇒ 永远不会重新测量
-  // ⇒ 「展开全部思考链」按钮就此消失（用户报的就是这个）。
-  // 用 RO 后，重新可见 / 窗口变化 / 字体加载 / 流式增长 都会触发重新判定。
   useLayoutEffect(() => {
     const el = innerRef.current
     if (!el) return
     const measure = (): void => setOverflowing(el.scrollHeight > CLAMP_PX + 4)
     measure()
-    // 下一帧再补一次 —— 覆盖"首次测量时布局尚未稳定"的情况
     const raf = requestAnimationFrame(measure)
     if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(raf)
     const ro = new ResizeObserver(measure)
@@ -87,7 +141,6 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
     }
   }, [])
 
-  // 流式且未展开时贴住底部，让用户看到最新写出的内容
   useLayoutEffect(() => {
     const el = clampRef.current
     if (!el || expanded) return
@@ -96,17 +149,6 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
 
   if (!text.trim()) return null
 
-  /**
-   * 展开按钮的显隐判定 —— 测量为主，文本长度为辅。
-   *
-   * 纯靠测量有过一次事故（切换会话后按钮消失），因为测量依赖"元素已完成布局"，
-   * 而 `content-visibility: auto` 的祖先（.msg）在**离屏时会跳过子树布局**，
-   * 此时 scrollHeight 读出来是 contain-intrinsic-size 而不是真实高度。
-   * ResizeObserver 已经覆盖了绝大多数情况，这里再用文本长度兜一层：
-   * 长到不可能塞进限高时就直接给按钮 —— 宁可多给一次无害的"展开"，
-   * 也不要让用户看不到本该有的入口。
-   * （阈值取 800 字符：中文约 63 字/行 ⇒ 约 13 行 ≈ 300px，已接近限高。）
-   */
   const showToggle = overflowing || text.length > 800
 
   return (
@@ -136,4 +178,3 @@ export function ReasoningBody({ text, running }: { text: string; running?: boole
     </div>
   )
 }
-

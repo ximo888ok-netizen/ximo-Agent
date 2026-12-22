@@ -9,6 +9,7 @@ import type {
   CapturedRequest,
   ImportedSkill,
   StreamingSegment,
+  StreamChunk,
   ComponentMeta,
   VirtualDesktopInfo,
   DesktopWindowInfo
@@ -43,10 +44,33 @@ export interface CanvasItem {
 /** 流式工具调用条目 */
 export interface StreamingToolCall {
   name: string
-  status: 'thinking' | 'calling' | 'done'
+  status: 'thinking' | 'calling' | 'done' | 'error'
   args?: string
   result?: string
   toolCallId?: string
+  startedAt?: number
+  durationMs?: number
+}
+
+/** 单个会话的独立后台流式运行快照（支持多会话并发运行与无感切换） */
+export interface ActiveStreamState {
+  conversationId: string
+  assistantId: string
+  startedAt: number
+  content: string
+  reasoning: string
+  segments: StreamingSegment[]
+  toolCalls: StreamingToolCall[]
+  tokens: number | null
+  cacheHitTokens: number | null
+  cacheMissTokens: number | null
+  promptTokens: number | null
+  completionTokens: number | null
+  contextTokens: number | null
+  tokensPerSec: number | null
+  firstTokenMs: number | null
+  usageEstimated: boolean
+  persistentState: NonNullable<StreamChunk['persistentState']> | null
 }
 
 export interface StoreState {
@@ -57,6 +81,8 @@ export interface StoreState {
   currentConversationId: string | null
   /** 每个模式各自追踪当前会话 ID，切换模式时自动切换 */
   currentConversationIds: Record<Mode, string | null>
+  /** 按 conversationId 隔离的多会话活跃流式表（切换会话继续后台运行） */
+  activeStreams: Record<string, ActiveStreamState>
   isStreaming: boolean
   streamingContent: string
   streamingReasoning: string
@@ -84,14 +110,8 @@ export interface StoreState {
   streamingToolCalls: StreamingToolCall[]
   /** 流式回复中 assistant 占位消息的 ID（预插入 conversations，流式期间原地更新） */
   streamingAssistantId: string | null
-  /** 持续模式（Codex Persistent）实时运行状态（驱动输入框上方「∞ 处理中 X秒」悬浮胶囊） */
-  streamingPersistentState: {
-    phase: 'working' | 'verifying' | 'continuing' | 'resting'
-    pass: number
-    maxPasses: number
-    startedAt: number
-    label?: string
-  } | null
+  /** 持续模式（Codex Persistent）实时运行状态（驱动输入框上方「∞」遥测悬浮胶囊） */
+  streamingPersistentState: NonNullable<StreamChunk['persistentState']> | null
   showSettings: boolean
   error: string | null
 

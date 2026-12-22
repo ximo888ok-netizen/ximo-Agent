@@ -44,7 +44,7 @@ export function useAppEffects(loaded: boolean): void {
       }
       if (ctrl && e.shiftKey && e.key === 'R') {
         e.preventDefault()
-        if (!st.isStreaming) void st.regenerate()
+        if (!(st.currentConversationId && st.activeStreams[st.currentConversationId])) void st.regenerate()
         return
       }
       if (e.key === 'Escape') {

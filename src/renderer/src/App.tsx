@@ -7,6 +7,7 @@ import { RightSidebar } from './components/RightSidebar'
 import { ResizableDivider } from './components/ResizableDivider'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { AssistProposalDialog } from './components/AssistProposalDialog'
+import { UpdateModal } from './components/UpdateModal'
 import { StartupAnimation } from './components/startup/StartupAnimation'
 import { CursorEffects } from './components/startup/CursorEffects'
 import { VoiceOrb } from './components/voice/VoiceOrb'
@@ -216,6 +217,8 @@ export default function App(): React.ReactElement {
       />
       {/* 工作分摊提议弹窗 — 主进程感知到可分担的工作后征求用户同意 */}
       <AssistProposalDialog />
+      {/* 自动检测新版本更新弹窗 — 启动完成后静默检查，发现新版本弹出提醒 */}
+      <UpdateModal ready={loaded && (!showStartupAnimation || animationDone)} />
       <Suspense fallback={null}><TokenStatsModal /></Suspense>
 
       {/* 鼠标特效全局层 — 跟随 + 点击动画 */}

@@ -4,9 +4,25 @@ import { buildApiMessages } from './buildApiMessages'
 import type { StoreState } from './useStore'
 import type { AgentTodo } from './useStore'
 import { StreamingBatcher, trimTrailingEmpty, computePersistSegments, flatContent, flatReasoning } from './streaming-helpers'
-import { persistAssistantMessage, STREAMING_RESET, type SetState } from './stream-persist'
+import { persistAssistantMessage, patchActiveStream, removeActiveStream, type SetState } from './stream-persist'
 import { pushEvent } from './stream-events'
 import { handleSupervisionChunk, handleContinuationChunk, handleTaskIntentChunk } from './stream-meta-handlers'
+
+const stripInternalMarkers = (s: string): string =>
+  s.replace(/\s*<!--\s*PERSISTENT_VERIFIED\s*-->\s*/g, '').trimEnd()
+
+const sanitizePersistSegments = (segs: StreamingSegment[] | undefined): StreamingSegment[] | undefined =>
+  segs?.map((seg) => ({
+    ...seg,
+    content: stripInternalMarkers(seg.content),
+    ...(seg.events
+      ? {
+          events: seg.events.map((ev) =>
+            ev.type === 'content' && ev.text ? { ...ev, text: stripInternalMarkers(ev.text) } : ev,
+          ),
+        }
+      : {}),
+  }))
 
 export async function runStream(get: () => StoreState, set: SetState, conversationId: string): Promise<void> {
   const conversation = get().conversations.find((c) => c.id === conversationId)
@@ -52,17 +68,20 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
     providerId: settings.activeProviderId ?? 'deepseek',
     longTask: conversation.longTask,
     persistentMode: isPersistent,
+    projectPath: conversation.projectPath || get().projectPath || undefined,
   }
+  const assistantId = get().activeStreams[conversationId]?.assistantId ?? get().streamingAssistantId ?? ''
+
   if (isPersistent) {
-    set({
-      streamingPersistentState: {
+    set((s) => patchActiveStream(s, conversationId, {
+      persistentState: {
         phase: 'working',
         pass: 0,
         maxPasses: 4,
         startedAt: Date.now(),
         label: '处理中',
       },
-    })
+    }))
   }
 
   const segments: StreamingSegment[] = [{ reasoning: '', content: '', toolCalls: [] }]
@@ -82,12 +101,12 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
   let persistedRef = false
 
   const batcher = new StreamingBatcher(
-    (segCopy) => set({
-      streamingSegments: segCopy,
-      streamingContent: flatContent(segments),
-      streamingReasoning: flatReasoning(segments),
-      streamingToolCalls: segments.flatMap(s => s.toolCalls),
-    }),
+    (segCopy) => set((s) => patchActiveStream(s, conversationId, {
+      segments: segCopy,
+      content: flatContent(segments),
+      reasoning: flatReasoning(segments),
+      toolCalls: segments.flatMap((seg) => seg.toolCalls),
+    })),
     () => segments,
   )
 
@@ -99,11 +118,11 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       if (chunk.streamMetrics) {
         lastTokensPerSec = chunk.streamMetrics.tokensPerSec
         lastFirstTokenMs = chunk.streamMetrics.firstTokenMs
-        set({
-          streamingCompletionTokens: completionTokensAccum + chunk.streamMetrics.completionTokens,
-          streamingTokensPerSec: chunk.streamMetrics.tokensPerSec,
-          streamingFirstTokenMs: chunk.streamMetrics.firstTokenMs,
-        })
+        set((s) => patchActiveStream(s, conversationId, {
+          completionTokens: completionTokensAccum + chunk.streamMetrics!.completionTokens,
+          tokensPerSec: chunk.streamMetrics!.tokensPerSec,
+          firstTokenMs: chunk.streamMetrics!.firstTokenMs,
+        }))
       }
       if (chunk.usage) {
         tokens = chunk.usage.totalTokens
@@ -116,17 +135,17 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         if (chunk.usage.tokensPerSec && chunk.usage.tokensPerSec > 0) lastTokensPerSec = chunk.usage.tokensPerSec
         if (chunk.usage.firstTokenMs !== undefined) lastFirstTokenMs = chunk.usage.firstTokenMs
         if (chunk.usage.estimated) usageEstimated = true
-        set({
-          streamingTokens: totalTokensAccum,
-          streamingCacheHitTokens: cacheHitTokensAccum,
-          streamingCacheMissTokens: cacheMissTokensAccum,
-          streamingPromptTokens: promptTokensAccum,
-          streamingCompletionTokens: completionTokensAccum,
-          streamingContextTokens: currentContextTokens,
-          streamingTokensPerSec: lastTokensPerSec > 0 ? lastTokensPerSec : null,
-          streamingFirstTokenMs: lastFirstTokenMs ?? null,
-          streamingUsageEstimated: usageEstimated,
-        })
+        set((s) => patchActiveStream(s, conversationId, {
+          tokens: totalTokensAccum,
+          cacheHitTokens: cacheHitTokensAccum,
+          cacheMissTokens: cacheMissTokensAccum,
+          promptTokens: promptTokensAccum,
+          completionTokens: completionTokensAccum,
+          contextTokens: currentContextTokens,
+          tokensPerSec: lastTokensPerSec > 0 ? lastTokensPerSec : null,
+          firstTokenMs: lastFirstTokenMs ?? null,
+          usageEstimated,
+        }))
       }
 
       if (chunk.toolStatus === 'calling' && chunk.toolName) {
@@ -137,9 +156,23 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           // 防御第三方中转偶发重复 toolCall 帧导致双行渲染
           if (!seg.toolCalls.some((t) => t.toolCallId === safeId)) {
             collectedToolCalls.push(normalizedTc)
-            const tcEntry = { name: chunk.toolName, status: 'calling' as const, args: normalizedTc.arguments ? JSON.stringify(normalizedTc.arguments) : undefined, toolCallId: safeId }
+            const startedAt = Date.now()
+            const tcEntry = {
+              name: chunk.toolName,
+              status: 'calling' as const,
+              args: normalizedTc.arguments ? JSON.stringify(normalizedTc.arguments) : undefined,
+              toolCallId: safeId,
+              startedAt,
+            }
             seg.toolCalls.push(tcEntry)
-            pushEvent(seg, { type: 'tool', toolName: chunk.toolName, toolCallId: safeId, args: tcEntry.args, status: 'calling' })
+            pushEvent(seg, {
+              type: 'tool',
+              toolName: chunk.toolName,
+              toolCallId: safeId,
+              args: tcEntry.args,
+              status: 'calling',
+              startedAt,
+            })
           }
         } else {
           const seg = currentSeg()
@@ -166,14 +199,24 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         }
 
         const resultId = chunk.toolResult.toolCallId
+        const finalStatus = chunk.toolResult.success ? ('done' as const) : ('error' as const)
+        const now = Date.now()
         const seg = currentSeg()
         // 记下**实际匹配到的** toolCallId（两条匹配路径都要记），
         // 否则下面的事件状态更新会被跳过 —— 事件永远停在 calling，
         // 按事件流渲染时那件工具就会永久显示成"执行中"。
         let matchedId: string | null = null
+        let matchedDurationMs: number | undefined
         for (let i = 0; i < seg.toolCalls.length; i++) {
           if (resultId && seg.toolCalls[i].toolCallId === resultId) {
-            seg.toolCalls[i] = { ...seg.toolCalls[i], status: 'done' as const, result: chunk.toolResult.content }
+            const startedAt = seg.toolCalls[i].startedAt
+            matchedDurationMs = startedAt ? Math.max(1, now - startedAt) : undefined
+            seg.toolCalls[i] = {
+              ...seg.toolCalls[i],
+              status: finalStatus,
+              result: chunk.toolResult.content,
+              ...(matchedDurationMs !== undefined ? { durationMs: matchedDurationMs } : {}),
+            }
             matchedId = seg.toolCalls[i].toolCallId ?? null
             break
           }
@@ -181,7 +224,14 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         if (!matchedId) {
           for (let i = seg.toolCalls.length - 1; i >= 0; i--) {
             if (seg.toolCalls[i].name === chunk.toolResult.toolName && seg.toolCalls[i].status === 'calling') {
-              seg.toolCalls[i] = { ...seg.toolCalls[i], status: 'done' as const, result: chunk.toolResult.content }
+              const startedAt = seg.toolCalls[i].startedAt
+              matchedDurationMs = startedAt ? Math.max(1, now - startedAt) : undefined
+              seg.toolCalls[i] = {
+                ...seg.toolCalls[i],
+                status: finalStatus,
+                result: chunk.toolResult.content,
+                ...(matchedDurationMs !== undefined ? { durationMs: matchedDurationMs } : {}),
+              }
               matchedId = seg.toolCalls[i].toolCallId ?? null
               break
             }
@@ -190,7 +240,15 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         if (matchedId && seg.events) {
           for (let i = seg.events.length - 1; i >= 0; i--) {
             if (seg.events[i].type === 'tool' && seg.events[i].toolCallId === matchedId && seg.events[i].status === 'calling') {
-              seg.events[i] = { ...seg.events[i], status: 'done', result: chunk.toolResult.content }; break
+              const evStart = seg.events[i].startedAt
+              const dur = matchedDurationMs ?? (evStart ? Math.max(1, now - evStart) : undefined)
+              seg.events[i] = {
+                ...seg.events[i],
+                status: finalStatus,
+                result: chunk.toolResult.content,
+                ...(dur !== undefined ? { durationMs: dur } : {}),
+              }
+              break
             }
           }
         }
@@ -242,7 +300,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       }
 
       if (chunk.persistentState) {
-        set({ streamingPersistentState: chunk.persistentState })
+        set((s) => patchActiveStream(s, conversationId, { persistentState: chunk.persistentState ?? null }))
       }
 
       if (chunk.taskIntent) {
@@ -252,20 +310,9 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
       if (chunk.done) {
         batcher.cancel()
         trimTrailingEmpty(segments)
-        const stripMarker = (s: string): string => s.replace(/\s*<!--\s*PERSISTENT_VERIFIED\s*-->\s*/g, '').trimEnd()
-        const allContent = stripMarker(flatContent(segments))
+        const allContent = stripInternalMarkers(flatContent(segments))
         const allReasoning = flatReasoning(segments)
-        const persistSegments = computePersistSegments(segments)?.map((seg) => ({
-          ...seg,
-          content: stripMarker(seg.content),
-          ...(seg.events
-            ? {
-                events: seg.events.map((ev) =>
-                  ev.type === 'content' && ev.text ? { ...ev, text: stripMarker(ev.text) } : ev
-                ),
-              }
-            : {}),
-        }))
+        const persistSegments = sanitizePersistSegments(computePersistSegments(segments))
 
         const buildTokenPatch = () => ({
           total: totalTokensAccum,
@@ -278,29 +325,34 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           estimated: usageEstimated,
         })
 
+        const activeSnap = get().activeStreams[conversationId]
+        const targetAssistantId = assistantId || activeSnap?.assistantId || undefined
+
         if (chunk.error) {
           const hasTokenData = totalTokensAccum > 0
-          if (get().streamingAssistantId && (allContent || allReasoning || hasTokenData)) {
+          if (targetAssistantId && (allContent || allReasoning || hasTokenData || collectedToolCalls.length > 0)) {
             persistAssistantMessage(get, set, conversationId, {
               content: allContent, reasoningContent: allReasoning || undefined, segments: persistSegments,
               tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
-            }, hasTokenData ? buildTokenPatch() : null, chunk.error, currentContextTokens || undefined)
+              toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
+              toolResults: collectedToolResults.length > 0 ? collectedToolResults : undefined,
+            }, hasTokenData ? buildTokenPatch() : null, chunk.error, currentContextTokens || undefined, targetAssistantId)
             persistedRef = true
           } else {
-            set({ error: chunk.error, ...STREAMING_RESET })
+            set((s) => removeActiveStream(s, conversationId, s.currentConversationId === conversationId ? { error: chunk.error } : undefined))
             persistedRef = true
           }
           return
         }
 
-        const finalTokens = totalTokensAccum > 0 ? totalTokensAccum : (tokens ?? get().streamingTokens)
+        const finalTokens = totalTokensAccum > 0 ? totalTokensAccum : (tokens ?? activeSnap?.tokens)
         const hasToolData = collectedToolCalls.length > 0 || collectedToolResults.length > 0
         persistAssistantMessage(get, set, conversationId, {
-          content: allContent || get().streamingContent, reasoningContent: allReasoning || undefined,
+          content: allContent || stripInternalMarkers(activeSnap?.content || ''), reasoningContent: allReasoning || undefined,
           segments: persistSegments, model: get().settings?.model, tokens: finalTokens ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
-        }, buildTokenPatch(), undefined, currentContextTokens || undefined)
+        }, buildTokenPatch(), undefined, currentContextTokens || undefined, targetAssistantId)
         persistedRef = true
       }
     })
@@ -308,54 +360,56 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
     batcher.cancel()
     trimTrailingEmpty(segments)
     const msg = e instanceof Error ? e.message : String(e)
-    const allContent = flatContent(segments)
+    const allContent = stripInternalMarkers(flatContent(segments))
     const allReasoning = flatReasoning(segments)
-    const persistSegments = computePersistSegments(segments)
+    const persistSegments = sanitizePersistSegments(computePersistSegments(segments))
     const hasTokenData = totalTokensAccum > 0
+    const targetAssistantId = assistantId || get().activeStreams[conversationId]?.assistantId || undefined
 
-    if (conversationId && get().streamingAssistantId && (allContent || allReasoning || hasTokenData)) {
+    if (conversationId && targetAssistantId && (allContent || allReasoning || hasTokenData || collectedToolCalls.length > 0)) {
       persistAssistantMessage(get, set, conversationId, {
         content: allContent, reasoningContent: allReasoning || undefined, segments: persistSegments,
         tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
-      }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated } : null, `发送失败：${msg}`, currentContextTokens || undefined)
+        toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
+        toolResults: collectedToolResults.length > 0 ? collectedToolResults : undefined,
+      }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated } : null, `发送失败：${msg}`, currentContextTokens || undefined, targetAssistantId)
     } else {
-      set({ error: `发送失败：${msg}`, ...STREAMING_RESET })
+      set((s) => removeActiveStream(s, conversationId, s.currentConversationId === conversationId ? { error: `发送失败：${msg}` } : undefined))
     }
     persistedRef = true
   } finally {
     batcher.cancel()
-    if (!persistedRef && get().isStreaming) {
+    const activeSnap = get().activeStreams[conversationId]
+    if (!persistedRef && activeSnap) {
       trimTrailingEmpty(segments)
-      const finalContent = flatContent(segments) || get().streamingContent
-      const finalReasoning = flatReasoning(segments) || get().streamingReasoning
-      const persistSegments = computePersistSegments(segments)
+      const finalContent = stripInternalMarkers(flatContent(segments) || activeSnap.content)
+      const finalReasoning = flatReasoning(segments) || activeSnap.reasoning
+      const persistSegments = sanitizePersistSegments(computePersistSegments(segments))
       const hasToolData = collectedToolCalls.length > 0 || collectedToolResults.length > 0
+      const targetAssistantId = assistantId || activeSnap.assistantId
 
-      if (conversationId && get().streamingAssistantId && (finalContent || finalReasoning)) {
+      if (conversationId && targetAssistantId && (finalContent || finalReasoning || hasToolData)) {
         persistAssistantMessage(get, set, conversationId, {
           content: finalContent, reasoningContent: finalReasoning || undefined, segments: persistSegments,
-          model: get().settings?.model, tokens: (tokens ?? get().streamingTokens) ?? undefined,
+          model: get().settings?.model, tokens: (tokens ?? activeSnap.tokens) ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
-        }, { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated }, undefined, currentContextTokens || undefined)
+        }, { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated }, undefined, currentContextTokens || undefined, targetAssistantId)
+      } else if (conversationId && targetAssistantId) {
+        set((s) => removeActiveStream(s, conversationId, {
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId
+              ? { ...c, messages: c.messages.filter((m) => m.id !== targetAssistantId), updatedAt: Date.now() }
+              : c
+          ),
+        }))
+        void get()._persist()
       } else {
-        // 空响应（无内容无推理）— 移除空占位消息，避免残留空白气泡
-        const assistantId = get().streamingAssistantId
-        if (conversationId && assistantId) {
-          set((s) => ({
-            conversations: s.conversations.map((c) =>
-              c.id === conversationId
-                ? { ...c, messages: c.messages.filter((m) => m.id !== assistantId), updatedAt: Date.now() }
-                : c
-            ),
-            ...STREAMING_RESET,
-          }))
-          void get()._persist()
-        } else {
-          set(STREAMING_RESET)
-        }
+        set((s) => removeActiveStream(s, conversationId))
       }
     }
-    get().markTodosComplete()
+    if (get().currentConversationId === conversationId) {
+      get().markTodosComplete()
+    }
   }
 }

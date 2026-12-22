@@ -45,14 +45,19 @@ const MD_COMPONENTS = {
   },
 } as const
 
+const INTERNAL_SENTINEL_RE = /\s*<!--\s*PERSISTENT_VERIFIED\s*-->\s*/g
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: MarkdownRendererProps): React.ReactElement {
+  const cleanContent = content.includes('PERSISTENT_VERIFIED')
+    ? content.replace(INTERNAL_SENTINEL_RE, '').trimEnd()
+    : content
   return (
     <div className="markdown-body">
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         components={MD_COMPONENTS}
       >
-        {content}
+        {cleanContent}
       </ReactMarkdown>
     </div>
   )

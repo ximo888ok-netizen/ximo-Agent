@@ -21,6 +21,7 @@ export function CodingLayout(): React.ReactElement {
   const streamingAssistantId = useStore((s) => s.streamingAssistantId)
   // 有序事件流 —— 推理与工具按真实发生顺序交错渲染的依据
   const streamingSegments = useStore((s) => s.streamingSegments)
+  const activeStreamStartedAt = useStore((s) => (s.currentConversationId ? s.activeStreams[s.currentConversationId]?.startedAt : undefined))
   const error = useStore((s) => s.error)
   const regenerate = useStore((s) => s.regenerate)
   const sendMessage = useStore((s) => s.sendMessage)
@@ -112,7 +113,7 @@ export function CodingLayout(): React.ReactElement {
             items={items}
             live={live}
             running={isStreamingThis}
-            turnStartAt={isStreamingThis ? (conversation?.messages[conversation.messages.length - 1]?.timestamp ?? Date.now()) : undefined}
+            turnStartAt={isStreamingThis ? (activeStreamStartedAt ?? conversation?.messages[conversation.messages.length - 1]?.timestamp ?? Date.now()) : undefined}
             onEditMessage={handleEditMessage}
             onRegenerate={regenerate}
             canRegenerate={!isStreamingThis}

@@ -15,6 +15,9 @@ import { buildEnvInfo } from './env-info'
 import { withTimeout, CONFIRM_TIMEOUT_MS, USER_INPUT_TIMEOUT_MS } from './chat-utils'
 import { setAllowedWriteRoots } from '@main/security-guard'
 import { clearRejectedCache } from '@main/deepseek/tool-permissions'
+import { desktopEngineBridge } from '@main/tools/ComputerUse/DesktopEngineBridge'
+import { tryExecuteInstantCommand } from '@main/tools/ComputerUse/instant-commands'
+import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
 
 // 多会话并行流式 — 每个会话有独立的 AbortController（chat:cancel 共享，见 ./chat-cancel-handlers）
 export const sessionControllers = new Map<string, AbortController>()
@@ -60,6 +63,49 @@ export function registerChatStreamHandlers(): void {
 
     const win = event.sender
 
+    // 硬件级安全接管与双 Esc 硬急停联动：一旦原生钩子触发，立刻中止本会话流并更新泛光 Overlay
+    await desktopEngineBridge.clearEmergencyStop()
+    const detachSafety = desktopEngineBridge.onSafetyEvent((evt) => {
+      if (!controller.signal.aborted) {
+        controller.abort()
+      }
+      const label = evt.event === 'emergency_stop'
+        ? '🛑 双击 Esc 紧急停止 — 已交还控制权'
+        : '✋ 检测到键鼠接管 — 已暂停操控'
+      void computerOverlay.emitAction({
+        actionLabel: label,
+        cursorTag: evt.event === 'emergency_stop' ? '已急停' : '用户接管',
+        mode: 'observing',
+      })
+      computerOverlay.scheduleIdleHide(1600)
+      if (!win.isDestroyed()) {
+        win.send('chat:chunk', {
+          ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+          content: `\n\n> ${label}\n`,
+          done: true,
+          error: evt.event === 'emergency_stop' ? '双击 Esc 触发紧急停止' : '用户已物理接管键鼠',
+        })
+      }
+    })
+
+    let skipCompletionNotification = false
+    try {
+      // 本地 Instant Command 极速旁路（纯文字短操控指令，0 LLM、~25ms 直接响应）
+      const lastUserMessage = [...request.messages].reverse().find((m) => m.role === 'user')
+      const rawUserText = typeof lastUserMessage?.content === 'string' ? lastUserMessage.content.trim() : ''
+      if (rawUserText && rawUserText.length <= 64 && !rawUserText.includes('\n')) {
+        const instantRes = await tryExecuteInstantCommand(rawUserText)
+        if (instantRes.matched) {
+          skipCompletionNotification = true
+          if (!win.isDestroyed()) {
+            const sid = request.sessionId ? { sessionId: request.sessionId } : {}
+            win.send('chat:chunk', { ...sid, content: instantRes.summary || `⚡ 已执行：${instantRes.label}` })
+            win.send('chat:chunk', { ...sid, done: true })
+          }
+          return
+        }
+      }
+
     /* Auto Mode 等级（唯一权限权威，不读旧布尔镜像 yoloMode） */
     const autoModeLevel: AutoModeLevel =
       request.autoModeLevel ?? settings.defaultAutoModeLevel ?? 'off'
@@ -72,7 +118,7 @@ export function registerChatStreamHandlers(): void {
       autoModeLevel,
       onChunk: (chunk: StreamChunk) => {
         if (!win.isDestroyed()) {
-          win.send('chat:chunk', chunk)
+          win.send('chat:chunk', request.sessionId ? { ...chunk, sessionId: request.sessionId } : chunk)
         }
       },
       requestConfirmation: autoApproveAll ? undefined : async (toolName: string, message: string): Promise<boolean> => {
@@ -174,7 +220,7 @@ export function registerChatStreamHandlers(): void {
 
     const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
     const hasNativeAppIsolation = process.platform === 'win32'
-    if (piBridge.ready || hasNativeAppIsolation) {
+    if (desktopEngineBridge.ready || desktopEngineBridge.hasBinary() || piBridge.ready || hasNativeAppIsolation) {
       await ensureModuleGroupsLoaded(['computer_use'])
       if (!toolNames.includes('computer_use')) {
         toolNames = [...toolNames, 'computer_use']
@@ -207,8 +253,7 @@ export function registerChatStreamHandlers(): void {
     const autoFailoverEnabled = Boolean(settings.smartRouter?.enabled && settings.smartRouter.autoFailover !== false)
     let attemptIndex = 0
 
-    try {
-      await runWithProviderFailover(
+    await runWithProviderFailover(
         settings,
         provider,
         activeModel,
@@ -291,6 +336,7 @@ export function registerChatStreamHandlers(): void {
         }
       )
     } finally {
+      detachSafety()
       // MCP 连接保持复用，不在此断开
 
       // 清理 controller — 必须在 finally 中执行，
@@ -305,9 +351,8 @@ export function registerChatStreamHandlers(): void {
         }
       }
 
-      // 任务完成通知 — 窗口不在焦点时推送系统通知
-      const win = event.sender
-      if (!win.isDestroyed() && !win.isFocused()) {
+      // 任务完成通知 — 窗口不在焦点时推送系统通知（Instant Command 旁路不弹通知）
+      if (!skipCompletionNotification && !win.isDestroyed() && !win.isFocused()) {
         try {
           const { Notification } = await import('electron')
           if (Notification.isSupported()) {

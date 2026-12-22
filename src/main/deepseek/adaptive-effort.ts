@@ -85,13 +85,17 @@ export function decideRoundReasoningEffort(input: AdaptiveEffortInput): Adaptive
     }
   }
 
-  // 2. 电脑操控高频续跑轮次（已拿到画面帧且无失败）→ 自动切 low 极速操控与疾速光标
+  // 2. 电脑操控高频续跑轮次（已拿到画面帧且无失败）→
+  //    切 low 极速思考（保持 enable_thinking 连续性，确保 DeepSeek tools 轮次 reasoning_content 不断链触发 400），
+  //    第 3 轮起光标进一步提速至 80ms 疾速档
   if ((hasVisualFrame || lastRoundHadComputerUse) && round >= 2) {
     return {
       effort: 'low',
-      cursorMs: 95,
+      cursorMs: round >= 3 ? 80 : 95,
       overlayMode: 'turbo',
-      reason: '电脑连续操控顺利，自动降档 low 极速提效',
+      reason: round >= 3
+        ? '连续桌面操作稳定，保持 low 极速档 + 80ms 疾速光标'
+        : '电脑连续操控顺利，自动降档 low 极速提效',
     }
   }
 

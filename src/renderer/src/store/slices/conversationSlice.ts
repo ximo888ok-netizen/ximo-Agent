@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand'
 import type { Conversation, Mode } from '@shared/types'
 import type { StoreState } from '@renderer/store/types'
 import { genId, makeTitle } from '../store-utils'
+import { projectStreamView, removeActiveStream } from '../stream-persist'
 
 export type ConversationSlice = Pick<StoreState,
   | 'conversations'
@@ -39,6 +40,8 @@ export const createConversationSlice: StateCreator<StoreState, [], [], Conversat
       currentConversationId: id,
       currentConversationIds: { ...state.currentConversationIds, [useMode]: id },
       currentMode: useMode,
+      // 切到新对话时只刷新当前视图镜像，不取消旧会话后台运行
+      ...projectStreamView(undefined),
       error: null
     }))
     void get()._persist()
@@ -46,23 +49,28 @@ export const createConversationSlice: StateCreator<StoreState, [], [], Conversat
   },
 
   selectConversation: (id) => {
-    // 流式传输中切换到不同会话 — 先取消当前流，避免 isStreaming=true 卡住新会话
-    if (get().isStreaming && get().currentConversationId !== id) void get().cancelStream()
+    // 无感切换会话：绝不取消旧会话的后台流式任务！
+    // 后台会话继续在 activeStreams[oldId] 中静默推进；切到目标会话时把目标会话的流式视图同步到前台
     const conv = get().conversations.find((c) => c.id === id)
     if (conv) {
-      set({
+      set((s) => ({
         currentConversationId: id,
-        currentConversationIds: { ...get().currentConversationIds, [conv.mode]: id },
+        currentConversationIds: { ...s.currentConversationIds, [conv.mode]: id },
         currentMode: conv.mode,
         projectPath: conv.projectPath || '',
-        error: null
-      })
+        ...projectStreamView(s.activeStreams[id]),
+        // 切回曾因后台错误中断的会话时，把上次真实中断原因展示在错误条上
+        error: conv.lastError ?? null
+      }))
       get().restoreAgentTodos()
     }
   },
 
   deleteConversation: (id) => {
     const state = get()
+    if (state.activeStreams[id]) {
+      void window.api.chat.cancel(id)
+    }
     const remaining = state.conversations.filter((c) => c.id !== id)
     const ids = { ...state.currentConversationIds }
     const deletedConv = state.conversations.find((c) => c.id === id)
@@ -86,13 +94,15 @@ export const createConversationSlice: StateCreator<StoreState, [], [], Conversat
 
     const nextTodos = { ...state.agentTodosByConv }
     delete nextTodos[id]
-    set({
+    set((s) => ({
+      ...removeActiveStream(s, id),
       conversations: remaining,
       currentConversationId: nextConvId,
       currentConversationIds: ids,
       projectPath: nextProjectPath,
-      agentTodosByConv: nextTodos
-    })
+      agentTodosByConv: nextTodos,
+      ...(nextConvId ? projectStreamView(s.activeStreams[nextConvId]) : {}),
+    }))
     void get()._persist()
     // 持久化回退的会话 ID — 下次启动恢复
     if (deletedConv) {
@@ -110,10 +120,15 @@ export const createConversationSlice: StateCreator<StoreState, [], [], Conversat
   },
 
   clearAllConversations: () => {
+    for (const activeId of Object.keys(get().activeStreams)) {
+      void window.api.chat.cancel(activeId)
+    }
     set({
       conversations: [],
       currentConversationId: null,
-      currentConversationIds: { office: null, coding: null, design: null }
+      currentConversationIds: { office: null, coding: null, design: null },
+      activeStreams: {},
+      ...projectStreamView(undefined),
     })
     void get()._persist()
   },
@@ -133,11 +148,13 @@ export const createConversationSlice: StateCreator<StoreState, [], [], Conversat
     }
     const convId = get().currentConversationId
     const currentConv = conversations.find((c) => c.id === convId)
-    set({
+    const nextConvId = currentConv ? convId : null
+    set((s) => ({
       conversations,
       currentConversationIds,
-      currentConversationId: currentConv ? convId : null,
-      projectPath: currentConv?.projectPath || ''
-    })
+      currentConversationId: nextConvId,
+      projectPath: currentConv?.projectPath || '',
+      ...projectStreamView(nextConvId ? s.activeStreams[nextConvId] : undefined),
+    }))
   },
 })

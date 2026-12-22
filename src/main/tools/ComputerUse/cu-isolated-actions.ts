@@ -91,7 +91,7 @@ export async function handleIsolatedAction(toolCall: ToolCall): Promise<ToolResu
       const dbl = Number(args.clickCount) >= 2
       const res = await appIsolationManager.click(target, x, y, button, dbl)
       if (!res.ok) return error(toolCall.id, res.error || '后台点击失败')
-      await new Promise((r) => setTimeout(r, 220))
+      await new Promise((r) => setTimeout(r, 90))
       const cap = await appIsolationManager.capture(target)
       return {
         toolCallId: toolCall.id,
@@ -110,7 +110,7 @@ export async function handleIsolatedAction(toolCall: ToolCall): Promise<ToolResu
       const y = typeof args.y === 'number' ? args.y : -1
       const res = await appIsolationManager.typeText(target, text, x, y)
       if (!res.ok) return error(toolCall.id, res.error || '后台文本输入失败')
-      await new Promise((r) => setTimeout(r, 180))
+      await new Promise((r) => setTimeout(r, 70))
       const cap = await appIsolationManager.capture(target)
       return {
         toolCallId: toolCall.id,
@@ -128,7 +128,7 @@ export async function handleIsolatedAction(toolCall: ToolCall): Promise<ToolResu
         : String(args.keys || 'Enter')
       const res = await appIsolationManager.keyPress(target, rawKey)
       if (!res.ok) return error(toolCall.id, res.error || '后台按键失败')
-      await new Promise((r) => setTimeout(r, 180))
+      await new Promise((r) => setTimeout(r, 70))
       const cap = await appIsolationManager.capture(target)
       return {
         toolCallId: toolCall.id,
@@ -146,7 +146,7 @@ export async function handleIsolatedAction(toolCall: ToolCall): Promise<ToolResu
       const scrollY = Number(args.scrollY) || -3
       const res = await appIsolationManager.scroll(target, x, y, scrollY)
       if (!res.ok) return error(toolCall.id, res.error || '后台滚动失败')
-      await new Promise((r) => setTimeout(r, 180))
+      await new Promise((r) => setTimeout(r, 70))
       const cap = await appIsolationManager.capture(target)
       return {
         toolCallId: toolCall.id,
@@ -183,7 +183,7 @@ export async function handleIsolatedAction(toolCall: ToolCall): Promise<ToolResu
         : (args.text ? 'set_value' : 'invoke')) as 'invoke' | 'set_value' | 'toggle' | 'select'
       const res = await appIsolationManager.invokeUi(target, query, uiaAction, String(args.text || ''))
       if (!res.ok) return error(toolCall.id, res.error || '后台 UIA 调用失败')
-      await new Promise((r) => setTimeout(r, 200))
+      await new Promise((r) => setTimeout(r, 90))
       const cap = await appIsolationManager.capture(target)
       return {
         toolCallId: toolCall.id,

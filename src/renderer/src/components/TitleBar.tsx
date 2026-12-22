@@ -34,7 +34,7 @@ export function TitleBar(): React.ReactElement {
   const setMode = useStore((s) => s.setMode)
   const conversations = useStore((s) => s.conversations)
   const currentConversationId = useStore((s) => s.currentConversationId)
-  const isStreaming = useStore((s) => s.isStreaming)
+  const isStreaming = useStore((s) => Boolean(s.currentConversationId && s.activeStreams[s.currentConversationId]))
   const browserOpen = useStore((s) => s.browserOpen)
   const desktopOpen = useStore((s) => s.desktopOpen)
   const rightPanelCollapsed = useStore((s) => s.rightPanelCollapsed)

@@ -18,6 +18,8 @@ import type {
   IsolatedWindowCandidate,
 } from '@shared/types'
 import { buildHarnessPsCommand, parseWin32KeySpec, type HarnessOp } from './win32-harness-script'
+import { persistentWin32Worker } from './PersistentWin32Worker'
+import { desktopEngineBridge } from '../DesktopEngineBridge'
 
 const execFileAsync = promisify(execFile)
 
@@ -26,6 +28,113 @@ const PS_EXE = process.env.SystemRoot
   : 'powershell.exe'
 
 export type HarnessRunner = (op: HarnessOp, env?: Record<string, string>, timeoutMs?: number) => Promise<unknown>
+
+/**
+ * 将原环境变量参数结构翻译为常驻原生引擎（Rust / Resident .NET）JSON 参数。
+ * 优先级：1. Rust 原生引擎 ximo-desktop-engine.exe（~10-30ms）
+ *        2. 常驻 .NET Win32 Worker（~20-45ms，零外部依赖、零临时 PNG 落盘）
+ *        3. 单次 PowerShell 兜底（兼容异常降级）
+ */
+function envToStructuredArgs(op: HarnessOp, env: Record<string, string>): Record<string, unknown> {
+  const b64 = (k: string): string => (env[k] ? Buffer.from(env[k], 'base64').toString('utf8') : '')
+  switch (op) {
+    case 'list':
+      return {}
+    case 'attach':
+      return { hwnd: env.XH_HWND, mode: env.XH_MODE || 'background-zorder' }
+    case 'release':
+      return {
+        hwnd: env.XH_HWND,
+        x: Number(env.XH_X || 100),
+        y: Number(env.XH_Y || 100),
+        width: Number(env.XH_W || 800),
+        height: Number(env.XH_H || 600),
+      }
+    case 'capture':
+      return { hwnd: env.XH_HWND, maxDim: 1280, quality: 72 }
+    case 'click':
+    case 'double_click':
+      return {
+        hwnd: env.XH_HWND,
+        x: Number(env.XH_X || 0),
+        y: Number(env.XH_Y || 0),
+        button: env.XH_BTN || 'left',
+        doubleClick: op === 'double_click',
+      }
+    case 'scroll':
+      return {
+        hwnd: env.XH_HWND,
+        x: Number(env.XH_X || 200),
+        y: Number(env.XH_Y || 200),
+        delta: Number(env.XH_DELTA || -3),
+      }
+    case 'type':
+      return {
+        hwnd: env.XH_HWND,
+        text: b64('XH_TEXT_B64'),
+        x: Number(env.XH_X ?? -1),
+        y: Number(env.XH_Y ?? -1),
+      }
+    case 'key':
+      return {
+        hwnd: env.XH_HWND,
+        vk: Number(env.XH_VK || 0),
+        ctrl: env.XH_CTRL === '1',
+        shift: env.XH_SHIFT === '1',
+        alt: env.XH_ALT === '1',
+      }
+    case 'uia_tree':
+      return { hwnd: env.XH_HWND }
+    case 'uia_act':
+      return {
+        hwnd: env.XH_HWND,
+        query: b64('XH_QUERY_B64'),
+        uiaAction: env.XH_ACT || 'invoke',
+        value: b64('XH_VAL_B64'),
+      }
+  }
+}
+
+async function defaultRunFast(op: HarnessOp, env: Record<string, string> = {}, timeoutMs = 15_000): Promise<unknown> {
+  if (process.platform !== 'win32') {
+    throw new Error('独立应用隔离舱仅支持 Windows 平台')
+  }
+  const structured = envToStructuredArgs(op, env)
+
+  // 通道 1：优先走 Rust 原生常驻引擎（单步 10~30ms，WIC 内存 JPEG + 单次 COM 缓存 UIA）
+  if (desktopEngineBridge.ready || desktopEngineBridge.hasBinary()) {
+    try {
+      const cmdMap: Record<HarnessOp, string> = {
+        list: 'iso_list',
+        attach: 'iso_attach',
+        release: 'iso_release',
+        capture: 'iso_capture',
+        click: 'iso_click',
+        double_click: 'iso_double_click',
+        scroll: 'iso_scroll',
+        type: 'iso_type',
+        key: 'iso_key',
+        uia_tree: 'iso_uia_tree',
+        uia_act: 'iso_uia_act',
+      }
+      const rustArgs = op === 'capture' ? { ...structured, quality: 0.72 } : structured
+      const res = await desktopEngineBridge.command<Record<string, unknown>>(cmdMap[op], rustArgs, timeoutMs)
+      return op === 'list' ? (res.windows ?? []) : res
+    } catch (e) {
+      console.warn('[AppIsolation] Rust 引擎调用失败，回退常驻 Win32 Worker:', (e as Error).message)
+    }
+  }
+
+  // 通道 2：零外部依赖常驻 .NET Win32 Worker（启动一次性编译，单步 20~45ms，内存 JPEG 零落盘）
+  try {
+    return await persistentWin32Worker.call(op, structured, timeoutMs)
+  } catch (e) {
+    console.warn('[AppIsolation] 常驻 Win32 Worker 不可用，降级单次 PowerShell:', (e as Error).message)
+  }
+
+  // 通道 3：兜底单次 PowerShell
+  return defaultRunPs(op, env, timeoutMs)
+}
 
 async function defaultRunPs(op: HarnessOp, env: Record<string, string> = {}, timeoutMs = 15_000): Promise<unknown> {
   if (process.platform !== 'win32') {
@@ -54,7 +163,7 @@ export class AppIsolationManager {
   private readonly shotsDir: string
 
   constructor(deps: { run?: HarnessRunner; shotsDir?: string } = {}) {
-    this.run = deps.run ?? defaultRunPs
+    this.run = deps.run ?? defaultRunFast
     this.shotsDir = deps.shotsDir ?? join(tmpdir(), 'ximo-isolated-shots')
   }
 
@@ -173,35 +282,41 @@ export class AppIsolationManager {
     return { ok: false, error: `已启动进程 (PID ${pid})，但 6 秒内未检测到可见窗口` }
   }
 
-  /** 通过 PrintWindow 单独截取隔离软件画面（被其他窗口完全遮挡仍清晰可用） */
+  /** 通过 PrintWindow 单独截取隔离软件画面（优先内存 JPEG 零落盘，被遮挡仍清晰可用） */
   async capture(target?: string): Promise<IsolatedActionResult> {
     const session = this.resolveSession(target)
     if (!session) return { ok: false, error: '当前没有已接管的隔离软件，请先调用 isolated_attach' }
 
-    mkdirSync(this.shotsDir, { recursive: true })
     const outPath = join(this.shotsDir, `iso-${session.hwnd}-${Date.now()}.png`)
     const res = (await this.run('capture', { XH_HWND: session.hwnd, XH_OUT: outPath }, 15_000)) as Record<string, unknown> | null
     if (!res?.ok) {
       return { ok: false, deliveryMode: 'print-window', error: String(res?.error || 'PrintWindow 截图失败') }
     }
 
-    let screenshot: string | undefined
-    try {
-      const b64 = readFileSync(outPath).toString('base64')
-      screenshot = `data:image/png;base64,${b64}`
-    } catch { /* 测试注入模式可能不落盘 */ }
+    let screenshot: string | undefined = typeof res.screenshot === 'string' && res.screenshot
+      ? res.screenshot
+      : undefined
+    let savedPath: string | undefined
+    if (!screenshot) {
+      try {
+        mkdirSync(this.shotsDir, { recursive: true })
+        const b64 = readFileSync(outPath).toString('base64')
+        screenshot = `data:image/png;base64,${b64}`
+        savedPath = outPath
+        this.pruneOldShots()
+      } catch { /* 测试注入模式可能不落盘 */ }
+    }
 
     session.width = Number(res.width ?? session.width)
     session.height = Number(res.height ?? session.height)
     session.lastCaptureAt = Date.now()
     if (screenshot) session.lastScreenshot = screenshot
-    this.pruneOldShots()
 
     return {
       ok: true,
       deliveryMode: 'print-window',
       screenshot,
-      savedPath: outPath,
+      ...(savedPath ? { savedPath } : {}),
       width: session.width,
       height: session.height,
     }

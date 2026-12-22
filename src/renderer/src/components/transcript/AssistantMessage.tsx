@@ -13,6 +13,7 @@ interface AssistantMessageProps {
   defaultExpanded?: boolean
   expandWhileStreaming?: boolean
   truncateStreamingReasoning?: boolean
+  hideByline?: boolean
   live?: LiveStream
 }
 
@@ -36,6 +37,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   defaultExpanded = false,
   expandWhileStreaming = true,
   truncateStreamingReasoning = false,
+  hideByline = false,
   live,
 }: AssistantMessageProps): React.ReactElement {
   // 合并 live 流式数据
@@ -70,7 +72,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     <div className={`msg msg--assistant${hasReasoning && !hasText ? ' msg--process-only' : ''}${hasReasoning && hasText ? ' msg--process-with-text' : ''}`}>
       {/* 署名行 — Quiet Precision 签名件：小圆点 + 身份 + 模型短名。
           给无气泡的排版式回复一个"谁在说话"的锚点；model 可选，缺失时只显示身份。 */}
-      {(hasText || hasReasoning || isWaitingFirstToken) && (
+      {!hideByline && (hasText || hasReasoning || isWaitingFirstToken) && (
         <div className="msg-byline">
           <span className="msg-byline__dot" aria-hidden />
           <span className="msg-byline__name">Ximo</span>
@@ -201,11 +203,13 @@ export const LiveAssistantMessage = memo(function LiveAssistantMessage({
   defaultExpanded = false,
   expandWhileStreaming = true,
   truncateStreamingReasoning = false,
+  hideByline = false,
 }: {
   item: AssistantItem
   defaultExpanded?: boolean
   expandWhileStreaming?: boolean
   truncateStreamingReasoning?: boolean
+  hideByline?: boolean
 }) {
   const live = useContext(LiveStreamContext)
   return (
@@ -214,6 +218,7 @@ export const LiveAssistantMessage = memo(function LiveAssistantMessage({
       defaultExpanded={defaultExpanded}
       expandWhileStreaming={expandWhileStreaming}
       truncateStreamingReasoning={truncateStreamingReasoning}
+      hideByline={hideByline}
       live={live}
     />
   )

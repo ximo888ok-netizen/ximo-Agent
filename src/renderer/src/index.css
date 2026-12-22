@@ -18,6 +18,7 @@
 @import './styles/transcript/message.css';
 @import './styles/transcript/reasoning.css';
 @import './styles/transcript/tools.css';
+@import './styles/transcript/event-cards.css';
 @import './styles/transcript/turn.css';
 @import './styles/transcript/jump-bar.css';
 @import './styles/voice-orb.css';

@@ -12,6 +12,7 @@ import { createAgentSlice } from './slices/agentSlice'
 import { createConversationSlice } from './slices/conversationSlice'
 import { createProjectSlice } from './slices/projectSlice'
 import { createChatSlice } from './slices/chatSlice'
+import { projectStreamView } from './stream-persist'
 
 // StoreState 统一由 ./types 定义，此处 re-export 保持向后兼容
 export type { StoreState, AgentTodo, CanvasItem, StreamingToolCall, ComponentMeta, ChatMessage } from './types'
@@ -32,6 +33,7 @@ export const useStore = create<StoreState>()((...args) => {
   // ---- 核心状态 ----
   settings: null,
   currentMode: 'office',
+  activeStreams: {},
   isStreaming: false,
   streamingContent: '',
   streamingReasoning: '',
@@ -118,15 +120,16 @@ export const useStore = create<StoreState>()((...args) => {
   setShowSettings: (show) => set({ showSettings: show }),
 
   setMode: (mode) => {
-    // 流式传输中切换模式 — 先取消当前流，避免 isStreaming=true 卡住新模式
-    if (get().isStreaming) void get().cancelStream()
-    const ids = get().currentConversationIds
+    // 无感切换模式：绝不取消旧会话的后台流式任务！仅切换前台视图到目标模式会话
+    const state = get()
+    const ids = state.currentConversationIds
     const convId = ids[mode] ?? null
-    const conv = convId ? get().conversations.find((c) => c.id === convId) : null
+    const conv = convId ? state.conversations.find((c) => c.id === convId) : null
     set({
       currentMode: mode,
       currentConversationId: convId,
       projectPath: conv?.projectPath || '',
+      ...projectStreamView(convId ? state.activeStreams[convId] : undefined),
       error: null
     })
     get().restoreAgentTodos()

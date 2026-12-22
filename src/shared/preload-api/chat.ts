@@ -1,6 +1,7 @@
 /**
  * preload API 分部 — 流式聊天
- * 从 preload/index.ts 提取；由 index.ts 按原始键顺序展开合并
+ * 支持多会话并行独立流式：按 request.sessionId 严格路由每个 chat:chunk，
+ * 切换会话或同时运行多个会话时互不干扰、互不串台。
  */
 
 import { ipcRenderer } from 'electron'
@@ -13,11 +14,14 @@ export const chatApi = {
       request: ChatRequest,
       onChunk: (chunk: StreamChunk) => void
     ): Promise<void> => {
+      const targetSessionId = request.sessionId
       let removed = false
       const handler = (_event: unknown, chunk: StreamChunk): void => {
+        // 多会话并发隔离：忽略不属于本请求的 sessionId chunk
+        if (targetSessionId && chunk.sessionId && chunk.sessionId !== targetSessionId) {
+          return
+        }
         onChunk(chunk)
-        // 收到 done 时立即移除监听器，避免 IPC 竞态导致 done 丢失
-        // （Electron 中 invoke 响应和 send 消息走不同内部通道，finally 可能提前触发）
         if (chunk.done && !removed) {
           removed = true
           ipcRenderer.removeListener('chat:chunk', handler as never)
@@ -27,7 +31,6 @@ export const chatApi = {
       return ipcRenderer
         .invoke('chat:start', request)
         .finally(() => {
-          // 安全网：done 未到达或异常时清理
           if (!removed) {
             removed = true
             ipcRenderer.removeListener('chat:chunk', handler as never)

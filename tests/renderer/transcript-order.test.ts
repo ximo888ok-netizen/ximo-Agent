@@ -101,17 +101,21 @@ describe('adaptMessages — 流式过程按真实发生顺序交错', () => {
   it('正文挂载项不再重复渲染整段推理（liveTextOnly）', () => {
     const segments: StreamingSegment[] = [{
       reasoning: 'R1',
-      content: '',
+      content: '答案',
       toolCalls: [],
-      events: [reasoningEvent('R1'), toolEvent('file_read', 't1', '{"filePath":"/a.ts"}')],
+      events: [
+        reasoningEvent('R1'),
+        toolEvent('file_read', 't1', '{"filePath":"/a.ts"}'),
+        { type: 'content', text: '答案' },
+      ],
     }]
 
     const items = adaptMessages([mkAssistant({ reasoningContent: 'R1' })], [], 'a1', segments)
-    const mounts = items.filter((i) => i.kind === 'assistant' && i.id === 'a1')
+    const mounts = items.filter((i) => i.kind === 'assistant' && i.liveTextOnly && i.text.trim())
 
     expect(mounts).toHaveLength(1)
-    expect(mounts[0].kind === 'assistant' && mounts[0].liveTextOnly).toBe(true)
-    // 推理只出现一次（在过程项里），挂载项自己不带推理
+    expect(mounts[0].kind === 'assistant' && mounts[0].reasoning).toBe('')
+    // 推理只出现一次（在过程项里），正文挂载项自己不带推理
     expect(reasoningOf(items)).toEqual(['R1'])
   })
 
@@ -300,7 +304,7 @@ describe('adaptMessages — 流式过程按真实发生顺序交错', () => {
     const summaries = processItems(items).flatMap((i) => (i.kind === 'tool' ? [i.summary] : []))
 
     expect(summaries[0]).toBe('项目上下文')
-    expect(summaries[1]).toBe('$ git status')
+    expect(summaries[1]).toBe('git status')
   })
 
   it('partitionTurnItems 不把 liveTextOnly 正文挂载项当作思考段重复并入过程区', () => {

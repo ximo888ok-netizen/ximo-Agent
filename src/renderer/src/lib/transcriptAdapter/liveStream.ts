@@ -1,6 +1,6 @@
 // ── 流式 LiveStream 构建 ────────────────────────────────────────────────
 // 从流式数据构建 LiveStream 对象，供 UI 注入实时正文与推理。
-// 从 transcriptAdapter 拆出：无状态纯函数。
+// 注意：不在此处调用 Date.now()，避免每次 token 增量重算触发无意义的时间戳抖动。
 
 import type { LiveStream } from '@renderer/lib/transcriptTypes'
 
@@ -15,6 +15,5 @@ export function buildLiveStream(
     text: content,
     reasoning,
     reasoningComplete: false,
-    reasoningStartedAt: reasoning ? Date.now() : undefined,
   }
 }

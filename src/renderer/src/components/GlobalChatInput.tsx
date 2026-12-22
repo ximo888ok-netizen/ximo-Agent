@@ -16,9 +16,10 @@ import { PersistentStatusPill } from './chat-input/PersistentStatusPill'
 export function GlobalChatInput({ emptyState = false }: { emptyState?: boolean }): React.ReactElement {
   const sendMessage = useStore((s) => s.sendMessage)
   const cancelStream = useStore((s) => s.cancelStream)
-  const isStreaming = useStore((s) => s.isStreaming)
+  // 精确按「当前会话 ID」判断是否流式运行：其他会话在后台运行时，本会话照常显示发送键并支持并发发起
+  const isStreaming = useStore((s) => Boolean(s.currentConversationId && s.activeStreams[s.currentConversationId]))
   const currentMode = useStore((s) => s.currentMode)
-  const streamingTokens = useStore((s) => s.streamingTokens)
+  const streamingTokens = useStore((s) => (s.currentConversationId ? (s.activeStreams[s.currentConversationId]?.tokens ?? null) : null))
   const networkSearchOn = useStore((s) => s.networkSearchOn)
   const setNetworkSearchOn = useStore((s) => s.setNetworkSearchOn)
   const autoModeLevel = useStore((s) => s.autoModeLevel)

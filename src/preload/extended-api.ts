@@ -61,6 +61,9 @@ export const extendedApi = {
       giteeDownloadUrl?: string
       fileName?: string
       fileSize?: number
+      releaseName?: string
+      releaseNotes?: string
+      publishedAt?: string
       releaseUrl?: string
       error?: string
     }> => ipcRenderer.invoke('update:check'),

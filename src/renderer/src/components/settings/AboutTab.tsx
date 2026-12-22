@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Cpu, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react'
+import { useStore } from '@renderer/store/useStore'
 import {
   SectionTitle,
   Divider,
@@ -12,6 +13,9 @@ import { formatBytes } from '@shared/utils'
 type UpdateState = 'idle' | 'checking' | 'up-to-date' | 'downloading' | 'downloaded' | 'error'
 
 export function AboutTab(): React.ReactElement {
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const autoCheckUpdate = settings?.autoCheckUpdate !== false
   const [updateState, setUpdateState] = useState<UpdateState>('idle')
   const [updateInfo, setUpdateInfo] = useState<{
     currentVersion?: string
@@ -129,8 +133,29 @@ export function AboutTab(): React.ReactElement {
       </div>
 
       {/* 检查更新 */}
-      <SectionTitle title="版本更新" desc="检查 GitHub Releases 是否有新版本" />
+      <SectionTitle title="版本更新" desc="自动检测 GitHub / Gitee Releases 是否有新版本" />
       <div className="space-y-3">
+        <label className="flex cursor-pointer items-center justify-between rounded-card border border-border-subtle bg-bg-surface-soft px-3.5 py-2.5">
+          <div>
+            <div className="text-xs font-medium text-text-primary">启动时自动检查新版本并弹窗提醒</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">
+              {settings?.ignoredUpdateVersion
+                ? `已忽略 v${settings.ignoredUpdateVersion}（有更高版本时仍会提醒）`
+                : '每次启动与后台定时静默检查，发现新版本时弹出更新提示'}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={autoCheckUpdate}
+            onChange={(e) => {
+              void updateSettings({
+                autoCheckUpdate: e.target.checked,
+                ...(e.target.checked ? { ignoredUpdateVersion: undefined } : {}),
+              })
+            }}
+            className="h-4 w-4 shrink-0 rounded border-border text-accent focus:ring-accent"
+          />
+        </label>
         <button
           onClick={handleCheckUpdate}
           disabled={updateState === 'checking' || updateState === 'downloading'}

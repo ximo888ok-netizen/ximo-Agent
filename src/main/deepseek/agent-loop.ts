@@ -1,6 +1,6 @@
 import type { ChatRequest, ToolDefinition, ToolContext } from '@shared/types'
 import { getCheckpointStore } from '@main/CheckpointStore'
-import { callDeepSeekStream, type EphemeralVisualFrame } from './api'
+import { callDeepSeekStream, isTransientRetryableError, sleepWithAbort, type EphemeralVisualFrame } from './api'
 import { agentConfig } from './context'
 import type { StreamHandlers } from './types'
 import { ContextManager, compactWithSummary } from '@shared/cache'
@@ -14,13 +14,12 @@ import { ComputerUseGuard } from './computer-use-guard'
 import { decideRoundReasoningEffort } from './adaptive-effort'
 import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
 import {
-  buildPersistentAuditPrompt,
   buildPersistentProtocolPrompt,
-  MAX_PERSISTENT_AUDIT_PASSES,
   PERSISTENT_MAX_CONTINUATIONS,
   PERSISTENT_ROUNDS_PER_SEGMENT,
-  shouldTriggerPersistentAudit,
+  PersistentSessionTracker,
 } from './persistent-loop'
+import { runProjectStopHooks } from './persistent-stop-hook'
 
 // ---------- Agent Loop：工具调用循环 ----------
 
@@ -51,8 +50,14 @@ export async function agentLoop(
     return
   }
 
+  // 按本会话独立冻结一份 agentConfig 快照，防止多会话并发运行时后发请求互相覆盖全局 contextWindow/capabilities
+  const loopCfg = {
+    ...agentConfig,
+    capabilities: { ...agentConfig.capabilities },
+  }
+
   // Checkpoint: 开启新轮次（记录用户消息的检查点）
-  if (sessionId && agentConfig.checkpointEnabled) {
+  if (sessionId && loopCfg.checkpointEnabled) {
     const store = getCheckpointStore(sessionId)
     const lastUserMsg = [...request.messages].reverse().find(m => m.role === 'user')
     const prompt = lastUserMsg?.content?.slice(0, 200) || ''
@@ -118,26 +123,22 @@ export async function agentLoop(
   // D2 PrefixShape 哈希诊断
   let lastPrefixShape: PrefixShape | null = null
 
-  // 上下文窗口 — 由 chat-handler 按活跃服务商注入 agentConfig（内置 DeepSeek 1M）
-  const contextWindow = agentConfig.contextWindow
+  // 上下文窗口 — 使用本会话冻结快照，避免并发多会话互相覆盖
+  const contextWindow = loopCfg.contextWindow
 
-  // ── 持续模式（Codex Persistent Mode）协议注入 ──
+  // ── 持续模式（Codex Persistent Mode）协议注入 + 证据账本初始化 ──
   const isPersistent = Boolean(request.persistentMode)
-  const persistentStartedAt = Date.now()
-  let persistentAuditPass = 0
-  if (isPersistent) {
+  const persistentIdleOptions = isPersistent
+    ? { firstTokenMs: 180_000, streamIdleMs: 120_000 }
+    : undefined
+  const persistentTracker = isPersistent ? new PersistentSessionTracker() : null
+  if (persistentTracker) {
     // 紧接前置 system 消息块插入，避免在 user 消息之后出现 role='system' 触发第三方 OpenAI 兼容端点 400
     let insertIdx = 0
     while (insertIdx < messages.length && messages[insertIdx].role === 'system') insertIdx++
     messages.splice(insertIdx, 0, { role: 'system', content: buildPersistentProtocolPrompt() })
     onChunk({
-      persistentState: {
-        phase: 'working',
-        pass: 0,
-        maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
-        startedAt: persistentStartedAt,
-        label: '处理中',
-      },
+      persistentState: persistentTracker.toUiState('working', 0, '自主推进中'),
     })
   }
 
@@ -156,6 +157,13 @@ export async function agentLoop(
 
   let round = 0
   let continuationCount = 0
+  // 持续模式轮次级瞬态自愈与 length 无缝续写保护计数
+  const MAX_PERSISTENT_ROUND_RETRIES = 4
+  const PERSISTENT_RETRY_DELAYS_MS = [3_000, 8_000, 15_000, 30_000]
+  const MAX_CONSECUTIVE_LENGTH_CONTINUATIONS = 5
+  let roundRetryCount = 0
+  let consecutiveLengthHits = 0
+  let emptyToolCallRetries = 0
 
   // 外层循环：续跑批次控制（普通模式 maxContinuations=0，只执行一次）
   continuationLoop: while (true) {
@@ -198,13 +206,14 @@ export async function agentLoop(
         ? await callDeepSeekStream(
             apiKey, baseUrl, request.model, messages, tools,
             request.thinkingMode, adaptive.effort, request.temperature,
-            request.maxTokens, handlers, agentConfig.capabilities,
-            frameForRound
+            request.maxTokens, handlers, loopCfg.capabilities,
+            frameForRound, persistentIdleOptions
           )
         : await callDeepSeekStream(
             apiKey, baseUrl, request.model, messages, tools,
             request.thinkingMode, adaptive.effort, request.temperature,
-            request.maxTokens, handlers, agentConfig.capabilities
+            request.maxTokens, handlers, loopCfg.capabilities,
+            undefined, persistentIdleOptions
           )
 
       // D2 诊断对比 — 每轮 API 调用后
@@ -248,22 +257,49 @@ export async function agentLoop(
         return
       }
 
-      // 错误处理
+      // 错误处理 — 持续模式下遇到瞬态断流/限流/5xx/超时，执行轮次级指数退避自愈，绝不因单次抖动杀死 20 分钟长任务！
       if (result.finishReason === 'error') {
+        if (
+          persistentTracker &&
+          !signal?.aborted &&
+          isTransientRetryableError(result.error) &&
+          roundRetryCount < MAX_PERSISTENT_ROUND_RETRIES
+        ) {
+          roundRetryCount += 1
+          const delayMs = PERSISTENT_RETRY_DELAYS_MS[roundRetryCount - 1] ?? 30_000
+          const waitSec = Math.max(1, Math.round(delayMs / 1000))
+          onChunk({
+            persistentState: persistentTracker.toUiState(
+              'recovering',
+              round,
+              `网络抖动 · ${waitSec}s 后自愈重试 (${roundRetryCount}/${MAX_PERSISTENT_ROUND_RETRIES})`,
+            ),
+            toolStatus: 'thinking',
+          })
+          const stayedAlive = await sleepWithAbort(delayMs, signal)
+          if (!stayedAlive || signal?.aborted) {
+            if (anyComputerUseInSession) void computerOverlay.hide()
+            onChunk({ done: true, error: '用户已取消任务' })
+            return
+          }
+          onChunk({
+            persistentState: persistentTracker.toUiState('working', round, '已恢复 · 继续推进'),
+          })
+          round = Math.max(0, round - 1)
+          continue
+        }
         if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1200)
         onChunk({ done: true, error: result.error })
         return
       }
 
-      // LLM 直接返回文本（无工具调用） → 持续模式下先触发自主复核闭环，验证通过后再休眠结束
-      if (result.finishReason === 'stop' || result.finishReason === 'length') {
-        if (
-          isPersistent &&
-          result.finishReason === 'stop' &&
-          !signal?.aborted &&
-          shouldTriggerPersistentAudit(result.content, persistentAuditPass)
-        ) {
-          persistentAuditPass++
+      // 本轮 API 正常返回 → 清零连续瞬态重试计数
+      roundRetryCount = 0
+
+      // 输出长度截断（finishReason === 'length'）：持续模式下自动无缝续写，绝不静默中断！
+      if (result.finishReason === 'length') {
+        if (persistentTracker && !signal?.aborted && consecutiveLengthHits < MAX_CONSECUTIVE_LENGTH_CONTINUATIONS) {
+          consecutiveLengthHits += 1
           const assistantRec: MutableMessage = { role: 'assistant', content: result.content || '' }
           if (result.reasoningContent || (request.thinkingMode && adaptive.effort !== 'off')) {
             assistantRec.reasoning_content = result.reasoningContent ?? ''
@@ -271,30 +307,72 @@ export async function agentLoop(
           messages.push(assistantRec)
           messages.push({
             role: 'user',
-            content: buildPersistentAuditPrompt(persistentAuditPass, MAX_PERSISTENT_AUDIT_PASSES, originalTask),
+            content: `[持续模式 · 输出长度自动续写 ${consecutiveLengthHits}/${MAX_CONSECUTIVE_LENGTH_CONTINUATIONS}] 上一轮回复因达到单次输出长度上限被截断，请紧接上文未完之处无缝继续完成，不要重复已输出的内容。`,
           })
           onChunk({
-            persistentState: {
-              phase: 'verifying',
-              pass: persistentAuditPass,
-              maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
-              startedAt: persistentStartedAt,
-              label: `自主复核 ${persistentAuditPass}/${MAX_PERSISTENT_AUDIT_PASSES}`,
-            },
+            persistentState: persistentTracker.toUiState('continuing', round, `输出截断 · 自动续写 (${consecutiveLengthHits}/${MAX_CONSECUTIVE_LENGTH_CONTINUATIONS})`),
             toolStatus: 'thinking',
           })
           continue
         }
+        if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1800)
+        onChunk({ done: true })
+        return
+      }
 
-        if (isPersistent) {
+      consecutiveLengthHits = 0
+
+      // LLM 直接返回文本（无工具调用） → 持续模式下经过「确定性证据门控 + 项目 Stop Hook」验证后再休眠结束
+      if (result.finishReason === 'stop') {
+        if (persistentTracker && result.finishReason === 'stop' && !signal?.aborted) {
+          const decision = persistentTracker.evaluateStopGate(
+            result.content || '',
+            originalTask,
+            round,
+          )
+
+          const pushAssistantAndFollowUp = (prompt: string, nextPhase: typeof decision.nextPhase, statusLabel: string, gateReason: string): void => {
+            const assistantRec: MutableMessage = { role: 'assistant', content: result.content || '' }
+            if (result.reasoningContent || (request.thinkingMode && adaptive.effort !== 'off')) {
+              assistantRec.reasoning_content = result.reasoningContent ?? ''
+            }
+            messages.push(assistantRec)
+            messages.push({ role: 'user', content: prompt })
+            onChunk({
+              persistentState: persistentTracker.toUiState(nextPhase, round, statusLabel, gateReason),
+              toolStatus: 'thinking',
+            })
+          }
+
+          if (!decision.allowStop && decision.prompt) {
+            pushAssistantAndFollowUp(decision.prompt, decision.nextPhase, decision.statusLabel, decision.reason)
+            continue
+          }
+
+          // 门控初步通过且存在文件改动时，若项目配置了 `.ximo/hooks.json` / `.codex/hooks.json`，执行确定性 Stop Hook
+          if (decision.allowStop && persistentTracker.editedFiles.size > 0 && request.projectPath) {
+            onChunk({
+              persistentState: persistentTracker.toUiState('hook_check', round, '运行确定性校验钩子'),
+            })
+            const hookResult = await runProjectStopHooks(request.projectPath, signal)
+            if (hookResult.ran && !hookResult.passed && !signal?.aborted) {
+              const hookDecision = persistentTracker.buildStopHookFailureDecision(
+                hookResult.command || 'stop-hook',
+                hookResult.exitCode ?? 1,
+                hookResult.output || '',
+              )
+              if (!hookDecision.allowStop && hookDecision.prompt) {
+                pushAssistantAndFollowUp(hookDecision.prompt, hookDecision.nextPhase, hookDecision.statusLabel, hookDecision.reason)
+                continue
+              }
+            } else if (hookResult.ran && hookResult.passed) {
+              persistentTracker.verificationsPassed.push(`hook: ${hookResult.command || 'stop'}`)
+              persistentTracker.dirtySinceLastVerify = false
+            }
+          }
+
           onChunk({
-            persistentState: {
-              phase: 'resting',
-              pass: persistentAuditPass,
-              maxPasses: MAX_PERSISTENT_AUDIT_PASSES,
-              startedAt: persistentStartedAt,
-              label: '已验证完成',
-            },
+            persistentState: persistentTracker.toUiState('resting', round, decision.statusLabel, decision.reason),
           })
         }
         if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1800)
@@ -319,7 +397,41 @@ export async function agentLoop(
         lastRoundHadComputerUse = Boolean(outcome.hadComputerUse)
         if (lastRoundHadComputerUse) anyComputerUseInSession = true
         recentFailures = (outcome.failedCount ?? 0) > 0 ? recentFailures + 1 : 0
+        if (persistentTracker) {
+          persistentTracker.recordToolRound(result.toolCalls, outcome.roundToolResults ?? [])
+          const livePhase = (outcome.failedCount ?? 0) > 0
+            ? 'fixing'
+            : persistentTracker.dirtySinceLastVerify
+              ? 'working'
+              : persistentTracker.verificationsPassed.length > 0
+                ? 'verifying'
+                : 'working'
+          const liveLabel = (outcome.failedCount ?? 0) > 0
+            ? '自愈修复中'
+            : persistentTracker.dirtySinceLastVerify
+              ? '自主推进中'
+              : persistentTracker.verificationsPassed.length > 0
+                ? '已通过校验 · 继续推进'
+                : '自主推进中'
+          onChunk({
+            persistentState: persistentTracker.toUiState(livePhase, round, liveLabel),
+          })
+        }
         continue
+      }
+
+      // 极少数上游异常返回 finish_reason='tool_calls' 但 toolCalls 为空：持续模式下自动重试一次而不静默中断
+      if (persistentTracker && !signal?.aborted && result.finishReason === 'tool_calls' && emptyToolCallRetries < 2) {
+        emptyToolCallRetries += 1
+        onChunk({
+          persistentState: persistentTracker.toUiState('recovering', round, '工具帧残缺 · 自动重试'),
+          toolStatus: 'thinking',
+        })
+        const ok = await sleepWithAbort(1_500, signal)
+        if (ok && !signal?.aborted) {
+          round = Math.max(0, round - 1)
+          continue
+        }
       }
 
       // 理论上不应该到这里
@@ -339,11 +451,26 @@ export async function agentLoop(
           completedRounds: totalRoundsDone
         }
       })
-      // 注入续跑指令 — 让 LLM 知道这是自动续跑而非新任务，继续未完成的工作
+      // 注入续跑指令 — 持续模式注入「活体检查点进度快照」防止长程上下文腐烂
       messages.push({
         role: 'user',
-        content: `[自动续跑 ${continuationCount}/${maxContinuations}] 你已经完成了 ${totalRoundsDone} 轮工具调用。请检查 todo_write 中的任务状态，继续从上次中断处工作。不要重复已完成的工作，直接继续未完成的任务。如果所有任务已完成，请给出最终总结。`
+        content: persistentTracker
+          ? persistentTracker.buildLivingCheckpointContinuationPrompt(
+              continuationCount,
+              maxContinuations,
+              totalRoundsDone,
+            )
+          : `[自动续跑 ${continuationCount}/${maxContinuations}] 你已经完成了 ${totalRoundsDone} 轮工具调用。请检查 todo_write 中的任务状态，继续从上次中断处工作。不要重复已完成的工作，直接继续未完成的任务。如果所有任务已完成，请给出最终总结。`,
       })
+      if (persistentTracker) {
+        onChunk({
+          persistentState: persistentTracker.toUiState(
+            'continuing',
+            totalRoundsDone,
+            `自动续跑 · 第 ${continuationCount + 1} 批`,
+          ),
+        })
+      }
       round = 0
       onChunk({ toolStatus: 'thinking', toolName: 'continuation' })
       continue continuationLoop

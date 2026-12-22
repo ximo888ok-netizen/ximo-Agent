@@ -302,6 +302,12 @@ edgeTtsVoice?: string
   // ---- 电脑历史记录（屏幕活动上下文与隐私权限） ----
   computerHistory?: ComputerHistoryConfig
 
+  // ---- 自动检测更新 ----
+  /** 启动及后台定时自动检测新版本并弹窗提醒（默认 true） */
+  autoCheckUpdate?: boolean
+  /** 用户主动忽略的版本号（不再弹窗提醒该版本，发布更新版本时仍提醒） */
+  ignoredUpdateVersion?: string
+
   // ---- 电脑操控视觉反馈与自适应提速 ----
   computerControl?: {
     /** 操控电脑时显示全屏四边环境泛光 */

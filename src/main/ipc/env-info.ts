@@ -1,7 +1,8 @@
 import * as os from 'os'
+import { detectShellEnvironment, describeShellEnvironment } from '@main/tools/Terminal/ShellDetector'
 
 /**
- * 运行环境信息构建 — 注入为 system 消息（前缀位置），让 Agent 知道 OS、Shell 等。
+ * 运行环境信息构建 — 注入为 system 消息（前缀位置），让 Agent 知道 OS、实际双轨 Shell 等。
  * 仅包含日期（不含时分秒），确保同一会话内前缀稳定，不破坏 prompt 缓存。
  * Agent 如需精确时间可用 terminal_exec 执行 date 命令。
  */
@@ -11,17 +12,20 @@ const _envStatic = (() => {
   const isWin = process.platform === 'win32'
   const isMac = process.platform === 'darwin'
   const platformName = isWin ? 'Windows' : isMac ? 'macOS' : 'Linux'
-  const shellName = isWin ? 'PowerShell' : isMac ? 'zsh' : 'bash'
+  const shellEnv = detectShellEnvironment()
+  const shellSummary = describeShellEnvironment(shellEnv)
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
   const lines: string[] = [
     `💻 操作系统：${platformName} ${process.arch}`,
-    `🔧 终端 Shell：${shellName}${isWin ? '（PowerShell 语法，如 $env:PATH）' : '（Bash 语法）'}`,
+    `🔧 终端 Shell：${shellSummary}`,
     `📦 Node.js：${process.version}`,
     `👤 用户：${os.userInfo().username}@${os.hostname()}`,
     `🧠 CPU 核心：${os.cpus().length}　💾 内存：${Math.round(os.totalmem() / 1024 / 1024 / 1024)}GB`,
   ]
   const pathHint = isWin
-    ? 'Windows 路径用反斜杠 \\(如 C:\\Users\\xxx)'
+    ? shellEnv.posixShell
+      ? 'Windows 路径优先使用正斜杠（如 D:/project）或双引号包裹反斜杠路径；命令直传免转义，无需套壳 powershell -Command；启动长驻服务请设 background=true'
+      : 'Windows 路径用反斜杠 \\(如 C:\\Users\\xxx)，命令已免引号转义，启动长驻服务请设 background=true'
     : 'Unix 路径用正斜杠 /(如 /home/xxx)'
   return { tz, isWin, lines, pathHint }
 })()

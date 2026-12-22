@@ -94,11 +94,12 @@ function WarmTurnItems({ group, items }: { group: TurnGroup; items: readonly Tra
 
   nodes.push(<UserMessage key={group.userItem.id} item={group.userItem} anchorId={questionAnchorId(group.userItem.id)} />)
 
-  segments.forEach((segment) => {
+  let renderedByline = false
+  segments.forEach((segment, segIdx) => {
     if (segment.processItems.length > 0) {
       nodes.push(
         <TurnCollapse
-          key={`warm-process-${segment.processItems[0].id}`}
+          key={`warm-process-${segment.processItems[0].id}-${segIdx}`}
           items={segment.processItems}
           durationMs={0}
           hasOutsideContent={segment.outsideItems.length > 0}
@@ -109,7 +110,9 @@ function WarmTurnItems({ group, items }: { group: TurnGroup; items: readonly Tra
       if (item.kind === 'notice') {
         nodes.push(<NoticeCard key={item.id} item={item} />)
       } else {
-        nodes.push(<AssistantMessage key={item.id} item={{ ...item, reasoning: '', reasoningComplete: true }} />)
+        const hideByline = renderedByline
+        renderedByline = true
+        nodes.push(<AssistantMessage key={item.id} item={{ ...item, reasoning: '', reasoningComplete: true }} hideByline={hideByline} />)
       }
     }
   })
