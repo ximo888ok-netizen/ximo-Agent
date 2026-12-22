@@ -1,6 +1,6 @@
 [package]
 name = "ximo-desktop-engine"
-version = "1.5.0"
+version = "1.5.2"
 edition = "2024"
 description = "Ximo-Agent pure Windows native computer-control engine (WGC + Cached UIA + PrintWindow + SendInput/Clipboard + LL Hook Killswitch)"
 

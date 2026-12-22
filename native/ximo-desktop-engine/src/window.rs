@@ -6,7 +6,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, HWND_BOTTOM, HWND_TOP, IsIconic, IsWindow, IsWindowVisible,
     SM_CXVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     SetWindowPos, ShowWindowAsync,
@@ -84,30 +84,67 @@ pub fn list_windows() -> Vec<WindowCandidate> {
                 return BOOL(1);
             }
             let title = String::from_utf16_lossy(&title_buf[..len as usize]).trim().to_string();
-            if title.is_empty() || title.to_ascii_lowercase().contains("ximoagent") {
+            let title_low = title.to_ascii_lowercase();
+            if title.is_empty()
+                || title_low.contains("ximoagent")
+                || matches!(
+                    title_low.as_str(),
+                    "program manager"
+                        | "nvidia geforce overlay"
+                        | "windows input experience"
+                        | "default ime"
+                        | "msctfime ui"
+                )
+            {
                 return BOOL(1);
             }
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+            if cls_len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]).to_ascii_lowercase();
+                if matches!(
+                    cls.as_str(),
+                    "progman" | "workerw" | "shell_traywnd" | "shell_secondarytraywnd" | "cef-osc-widget" | "windows.ui.core.corewindow"
+                ) {
+                    return BOOL(1);
+                }
+            }
+            let is_min = IsIconic(hwnd).as_bool();
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_err() {
                 return BOOL(1);
             }
             let w = r.right - r.left;
             let h = r.bottom - r.top;
-            if w < 80 || h < 60 {
+            // 保留最小化的真实桌面软件窗口（最小化时 GetWindowRect 高度仅 ~28px）
+            if !is_min && (w < 80 || h < 60) {
                 return BOOL(1);
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let app_name = process_name(pid);
+            let app_low = app_name.to_ascii_lowercase();
+            if matches!(
+                app_low.as_str(),
+                "textinputhost"
+                    | "searchhost"
+                    | "startmenuexperiencehost"
+                    | "shellexperiencehost"
+                    | "lockapp"
+                    | "nvidia overlay"
+            ) {
+                return BOOL(1);
+            }
             ctx.out.push(WindowCandidate {
                 hwnd: (hwnd.0 as isize).to_string(),
                 pid,
-                app_name: process_name(pid),
+                app_name,
                 title,
                 x: r.left,
                 y: r.top,
-                width: w,
-                height: h,
-                is_minimized: IsIconic(hwnd).as_bool(),
+                width: if is_min { 1280 } else { w },
+                height: if is_min { 800 } else { h },
+                is_minimized: is_min,
                 is_focused: hwnd == ctx.fg,
             });
         }

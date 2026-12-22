@@ -143,7 +143,7 @@ export class ComputerUseTool implements Tool {
           ]
         },
         // 感知类参数
-        window: { type: 'string', description: 'observe/find_window/isolated_*: 窗口引用(@rN)、会话ID、hwnd 或软件标题/进程名关键词', default: '' },
+        window: { type: 'string', description: 'screenshot/observe/find_window/isolated_*: 窗口引用(@wN/@rN，来自 find_window)、隔离会话ID、hwnd 或软件标题/进程名关键词（如 "微信" / "Edge" / "汽水音乐"）', default: '' },
         isolationMode: { type: 'string', description: 'isolated_attach: 隔离停放模式', enum: ['background-zorder', 'offscreen-park'], default: 'background-zorder' },
         uiaAction: { type: 'string', description: 'isolated_ui_act: 后台 UIA 语义动作', enum: ['invoke', 'set_value', 'toggle', 'select'], default: 'invoke' },
         // 操作类参数

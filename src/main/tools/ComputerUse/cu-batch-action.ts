@@ -108,14 +108,20 @@ export async function doBatchActions(
         },
       }
     } catch (e) {
-      return {
-        toolCallId: toolCall.id,
-        toolName: 'computer_use',
-        content: `## ⚡ 原生连招已中止\n\n- ❌ ${(e as Error).message}`,
-        success: false,
-        error: (e as Error).message,
-        metadata: { action: 'batch', engine: 'ximo-desktop-engine', total: rawSteps.length },
+      const errMsg = (e as Error).message || ''
+      // 用户物理接管或双 Esc 硬急停：立即尊重中止，严禁降级续跑
+      if (/emergency_stop|user_takeover|已被中断|modifier_held/i.test(errMsg)) {
+        return {
+          toolCallId: toolCall.id,
+          toolName: 'computer_use',
+          content: `## ⚡ 原生连招已中止\n\n- 🛑 ${errMsg}`,
+          success: false,
+          error: errMsg,
+          metadata: { action: 'batch', engine: 'ximo-desktop-engine', total: rawSteps.length, interrupted: true },
+        }
       }
+      // 非中断类引擎报错 → 平滑降级到逐步执行链路（PiBridge / Electron 兜底）
+      console.warn('[ComputerUse] 原生 input_batch 失败，降级逐步执行:', errMsg)
     }
   }
 

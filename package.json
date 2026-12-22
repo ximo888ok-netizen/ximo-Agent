@@ -1,6 +1,6 @@
 {
   "name": "ximo-agent",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "DeepSeek-V4.1 驱动的全能 Agent 工作台 - 办公/编程/设计三模式",
   "author": "ximo",
   "main": "out/main/index.js",
@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "start": "node scripts/dev.mjs preview",
     "preview": "node scripts/dev.mjs preview",
-    "build:win": "electron-vite build && electron-builder --win",
+    "build:win": "npm run engine:build && electron-vite build && electron-builder --win",
     "icons:thin": "node scripts/gen-thin-icons.mjs",
     "make-icon": "node scripts/make-icon.mjs",
     "gen-previews": "node scripts/gen-previews.mjs",

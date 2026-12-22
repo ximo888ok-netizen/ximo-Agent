@@ -36,7 +36,17 @@ export class ObserveUiTool implements Tool {
         includeImage: mode !== 'semantic',
         maxDimension: 1280
       }
-      if (root) args.windowRef = root
+      let targetRoot = root.trim()
+      if (!targetRoot) {
+        const listRes = await piBridge.command<{ roots?: Array<Record<string, unknown>> }>('listRoots', {}, 10_000)
+        const roots = Array.isArray(listRes?.roots) ? listRes.roots : []
+        const picked = roots.find((r) => r.isFocused === true) ?? roots[0]
+        targetRoot = (picked?.rootRef as string) || ''
+      }
+      if (targetRoot) {
+        args.rootRef = targetRoot
+        args.windowRef = targetRoot
+      }
 
       const result = await piBridge.command<Record<string, unknown>>('look', args, 20_000)
 

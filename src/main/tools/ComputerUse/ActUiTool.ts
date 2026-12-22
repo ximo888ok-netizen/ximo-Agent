@@ -91,17 +91,25 @@ export class ActUiTool implements Tool {
         }
       }
 
-      // 获取操作后的最新状态
+      // 获取操作后的最新状态（先取当前焦点窗口 rootRef，满足 windows-bridge.exe look 必填 rootRef）
       let newOutline = ''
       try {
-        const lookResult = await piBridge.command<Record<string, unknown>>('look', {
-          readText: 'auto',
-          includeImage: true,
-          maxDimension: 800
-        }, 10_000)
-        const outline = lookResult?.outline as Record<string, unknown> | undefined
-        if (outline) {
-          newOutline = '\n\n---\n\n**操作后 UI 状态：**\n\n' + formatOutlineCompact(outline)
+        const rootsRes = await piBridge.command<{ roots?: Array<Record<string, unknown>> }>('listRoots', {}, 5_000)
+        const roots = Array.isArray(rootsRes?.roots) ? rootsRes.roots : []
+        const focused = roots.find((r) => r.isFocused === true) ?? roots[0]
+        const rootRef = (focused?.rootRef as string) || ''
+        if (rootRef) {
+          const lookResult = await piBridge.command<Record<string, unknown>>('look', {
+            rootRef,
+            windowRef: rootRef,
+            readText: 'auto',
+            includeImage: true,
+            maxDimension: 800
+          }, 10_000)
+          const outline = lookResult?.outline as Record<string, unknown> | undefined
+          if (outline) {
+            newOutline = '\n\n---\n\n**操作后 UI 状态：**\n\n' + formatOutlineCompact(outline)
+          }
         }
       } catch { /* 忽略后续观察失败 */ }
 

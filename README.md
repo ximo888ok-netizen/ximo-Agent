@@ -1,6 +1,6 @@
 # Ximo-Agent
 
-> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.1`  
+> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.2`  
 > 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 原生并行工具与长程 Computer Use · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0 · 110+ 模型品牌 Logo · 254 位 AI 专家  
 > 基于 Electron 33 + React 18 + TypeScript
 
@@ -842,6 +842,15 @@ npm run download-whisper   # 下载本地语音识别模型
 ---
 
 ## 更新日志
+
+### v1.5.2（2026-12-22）
+
+- **电脑操控降级链路修复**：PiBridge 兼容 `@wN` / `@rN` 根引用并强制传递 `rootRef + windowRef`；全屏截图优先使用 Electron 内置 `desktopCapturer`；`observe` / `screenshot` / `observe_ui` / `act_ui` 全面适配。
+- **常驻 Win32 Worker 修复**：长脚本改由 UTF-8 BOM 临时 `.ps1` + `-File` 启动，突破 Windows 命令行 32,767 字符上限。
+- **隔离舱修复**：不再误杀最小化应用窗口，过滤系统隐藏壳窗口与 Overlay；修复首次截图 GDI+ 报错，改为内存 JPEG 零落盘。
+- **原生桌面引擎内置打包**：`npm run build:win` 自动编译 `ximo-desktop-engine.exe` 并打入 `resources/app.asar.unpacked/prebuilt/win-x64/`。
+- **上下文超限防护**：请求前 80% 预算预检、400 `prompt is too long` 自动紧急压缩重试、确定性四阶段压缩、历史巨型工具轮次与思维链折叠、中英混合 token 估算修正。
+- **稳定性**：多会话后台错误保留、流式取消与持久化加固、电脑操控 handler 与混合技能/批量动作修复。
 
 ### v1.5.1（2026-12-22）
 

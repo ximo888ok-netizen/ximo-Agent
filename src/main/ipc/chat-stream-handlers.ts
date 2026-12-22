@@ -63,9 +63,12 @@ export function registerChatStreamHandlers(): void {
 
     const win = event.sender
 
-    // 硬件级安全接管与双 Esc 硬急停联动：一旦原生钩子触发，立刻中止本会话流并更新泛光 Overlay
+    // 硬件级安全接管与双 Esc 硬急停联动：仅中止「本会话确实触发了前台电脑操控」的流，
+    // 绝不让误触双 Esc 或鼠标微动杀掉后台运行中的纯编程/办公持续模式会话！
+    let sessionUsedComputerControl = false
     await desktopEngineBridge.clearEmergencyStop()
     const detachSafety = desktopEngineBridge.onSafetyEvent((evt) => {
+      if (!sessionUsedComputerControl) return
       if (!controller.signal.aborted) {
         controller.abort()
       }
@@ -268,6 +271,18 @@ export function registerChatStreamHandlers(): void {
               if (chunk.content || chunk.reasoningContent || chunk.toolCall || chunk.toolResult) {
                 emittedAny = true
               }
+              const invokedTool = chunk.toolCall?.name ?? chunk.toolName
+              if (
+                invokedTool === 'computer_use' ||
+                invokedTool === 'desktop' ||
+                invokedTool === 'wsl_desktop' ||
+                invokedTool === 'act_ui'
+              ) {
+                const cuAction = String(chunk.toolCall?.arguments?.action ?? '')
+                if (!cuAction.startsWith('isolated_')) {
+                  sessionUsedComputerControl = true
+                }
+              }
               if (
                 isPrimaryAttempt &&
                 autoFailoverEnabled &&
@@ -325,7 +340,18 @@ export function registerChatStreamHandlers(): void {
               requestConfirmation: handlers.requestConfirmation,
               autoModeLevel
             }
-            await agentLoop(runProvider.apiKey, runProvider.baseUrl, effRequest, runHandlers, toolContext, request.sessionId)
+            await agentLoop(
+              runProvider.apiKey,
+              runProvider.baseUrl,
+              effRequest,
+              runHandlers,
+              toolContext,
+              request.sessionId,
+              {
+                contextWindow: runProvider.contextWindow,
+                capabilities: { ...runProvider.capabilities },
+              }
+            )
           } else {
             await streamChat(runProvider.apiKey, runProvider.baseUrl, effRequest, runHandlers, runProvider.capabilities)
           }

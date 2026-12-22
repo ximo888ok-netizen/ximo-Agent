@@ -278,6 +278,16 @@ export async function tryExecuteInstantCommand(text: string): Promise<InstantExe
   const intent = matchInstantCommand(text, { lastScroll: lastScrollState, isBrowser: true })
   if (!intent) return { matched: false }
 
+  // 安全护栏：若当前前台窗口就是 XimoAgent 自身（用户刚在聊天框里打完“保存/撤销/复制/刷新”并按回车），
+  // 绝不能把快捷键发回给 Ximo 自己并吞掉用户对话！必须交回给大模型正常理解处理。
+  try {
+    const { BrowserWindow } = await import('electron')
+    const focusedSelf = BrowserWindow.getFocusedWindow()
+    if (focusedSelf && !focusedSelf.isDestroyed()) {
+      return { matched: false }
+    }
+  } catch { /* 测试环境无 electron 时放行 */ }
+
   if (intent.browserOnly && canUseRust) {
     try {
       const wins = await desktopEngineBridge.command<{ windows?: Array<{ appName?: string; isFocused?: boolean }> }>(

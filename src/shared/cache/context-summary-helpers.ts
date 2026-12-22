@@ -48,10 +48,49 @@ export const DEFAULT_COMPACT_TARGET = 0.5
 export const MIN_FOLD_TOKENS = 400
 export const MAX_PINNED_FIRST_USER_TOKENS = 1500
 export const PINNED_FIRST_USER_WINDOW_FRAC = 0.15
+/** 摘要输入的最大字符预算，防止摘要请求自身超出上游上下文窗口报 400 */
+export const MAX_SUMMARY_TRANSCRIPT_CHARS = 100_000
 
-/** 估算消息 token 数 — ~4 chars/token */
+/**
+ * 估算文本 token 数（中英混合安全估算）：
+ * - ASCII 字符按 ~0.28 tok/char（代码/英文偏保守）
+ * - 非 ASCII（CJK 汉字/全角符号/Emoji）按 ~0.75 tok/char（避免按 0.25 严重低估中文 3 倍）
+ */
 export function estimateTokens(s: string): number {
-  return Math.ceil((s?.length ?? 0) * FALLBACK_TOK_PER_CHAR)
+  if (!s) return 0
+  let ascii = 0
+  let nonAscii = 0
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) < 128) ascii++
+    else nonAscii++
+  }
+  return Math.ceil(ascii * 0.28 + nonAscii * 0.75)
+}
+
+/** 估算单条消息完整 token 数（涵盖 content + reasoning_content + tool_calls + 协议开销） */
+export function estimateMessageTokens(m: MutableMessage): number {
+  let total = 8 + estimateTokens(m.content || '')
+  if (m.reasoning_content) {
+    total += estimateTokens(m.reasoning_content)
+  }
+  if (m.tool_calls) {
+    try {
+      const serialized = typeof m.tool_calls === 'string' ? m.tool_calls : JSON.stringify(m.tool_calls)
+      total += estimateTokens(serialized)
+    } catch {
+      total += 64
+    }
+  }
+  return total
+}
+
+/** 估算整条消息列表的总 token 数 */
+export function estimateMessagesTokens(messages: MutableMessage[]): number {
+  let sum = 0
+  for (const m of messages) {
+    sum += estimateMessageTokens(m)
+  }
+  return sum
 }
 
 /** 分离 kept/fold — 小用户消息和之前的摘要保留，其余折叠 */
@@ -68,20 +107,23 @@ export function partitionFold(region: MutableMessage[]): { kept: MutableMessage[
   return { kept, fold }
 }
 
-/** 将消息渲染为文本（用于摘要输入） */
-export function renderTranscript(msgs: MutableMessage[]): string {
+/** 将消息渲染为文本（用于摘要输入，受 maxChars 限制避免摘要调用本身溢出） */
+export function renderTranscript(msgs: MutableMessage[], maxChars = MAX_SUMMARY_TRANSCRIPT_CHARS): string {
   const parts: string[] = []
   for (const m of msgs) {
     switch (m.role) {
       case 'user':
-        parts.push('[user]\n' + m.content + '\n')
+        parts.push('[user]\n' + (m.content ?? '').slice(0, 4000) + '\n')
         break
       case 'assistant':
-        if (m.content) parts.push('[assistant]\n' + m.content)
+        if (m.content) parts.push('[assistant]\n' + m.content.slice(0, 4000))
         if (m.tool_calls) {
           const tcs = m.tool_calls as Array<{ function?: { name?: string; arguments?: string } }>
-          for (const tc of tcs) {
+          for (const tc of tcs.slice(0, 40)) {
             parts.push('[assistant calls ' + (tc.function?.name ?? '') + '] ' + (tc.function?.arguments ?? '').slice(0, 200))
+          }
+          if (tcs.length > 40) {
+            parts.push(`[...and ${tcs.length - 40} more tool calls in this turn]`)
           }
         }
         parts.push('')
@@ -90,11 +132,19 @@ export function renderTranscript(msgs: MutableMessage[]): string {
         parts.push('[tool result]\n' + (m.content ?? '').slice(0, 500) + '\n')
         break
       case 'system':
-        parts.push('[system]\n' + m.content + '\n')
+        parts.push('[system]\n' + (m.content ?? '').slice(0, 2000) + '\n')
         break
     }
   }
-  return parts.join('\n')
+  const full = parts.join('\n')
+  if (full.length <= maxChars) return full
+  const headChars = Math.floor(maxChars * 0.35)
+  const tailChars = Math.floor(maxChars * 0.60)
+  return (
+    full.slice(0, headChars) +
+    `\n\n[...中间过程共省略 ${full.length - headChars - tailChars} 字符以适配摘要窗口...]\n\n` +
+    full.slice(-tailChars)
+  )
 }
 
 /**

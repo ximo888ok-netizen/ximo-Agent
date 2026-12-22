@@ -80,9 +80,9 @@ const VERIFICATION_TOOLS = new Set([
   'design_a11y',
 ])
 
-/** 识别 terminal_exec 中具备真实校验意义的命令（编译/类型检查/测试/构建/Lint/脚本运行） */
+/** 识别 terminal_exec / bg_start 中具备真实校验意义的命令（编译/类型检查/测试/构建/Lint/脚本运行，兼容 .bat/.py/.exe/.cmd 封装） */
 const VERIFICATION_CMD_RE =
-  /\b(?:tsc|typecheck|vitest|jest|pytest|unittest|mocha|cargo\s+(?:check|test|build|clippy)|go\s+(?:test|vet|build)|npm\s+(?:test|run\s+(?:test|build|typecheck|lint|check|verify))|pnpm\s+(?:test|build|typecheck|lint)|yarn\s+(?:test|build|typecheck|lint)|eslint|ruff|mypy|flake8|dotnet\s+(?:test|build)|mvn\s+test|gradle\s+test|python(?:3)?\s+-m\s+(?:pytest|unittest|py_compile)|node\s+--check)\b/i
+  /\b(?:tsc|typecheck|vitest|jest|pytest(?:\.exe)?|unittest|mocha|rustc|ctest|cargo(?:\.exe|\.bat|\.py)?\s+(?:check|test|build|clippy|fmt)|go\s+(?:test|vet|build)|(?:npm|pnpm|yarn)(?:\.cmd)?\s+(?:test|run\s+(?:test|build|typecheck|lint|check|verify))|eslint|ruff|mypy|flake8|dotnet\s+(?:test|build)|mvn\s+test|gradle\s+test|make\s+(?:test|check)|python(?:3)?\s+-m\s+(?:pytest|unittest|py_compile)|node\s+--check)\b/i
 
 function extractTargetPath(args: Record<string, unknown>): string {
   const raw = String(args.filePath || args.path || args.outputPath || args.targetPath || args.file || '').trim()
@@ -93,7 +93,7 @@ function isRealVerificationCall(tc: ToolCall): { isVerify: boolean; summary: str
   if (VERIFICATION_TOOLS.has(tc.name)) {
     return { isVerify: true, summary: tc.name }
   }
-  if (tc.name === 'terminal_exec') {
+  if (tc.name === 'terminal_exec' || tc.name === 'bg_start') {
     const cmd = String(tc.arguments.command || '').trim()
     if (VERIFICATION_CMD_RE.test(cmd)) {
       return { isVerify: true, summary: cmd.slice(0, 72) }
@@ -104,6 +104,9 @@ function isRealVerificationCall(tc: ToolCall): { isVerify: boolean; summary: str
     if (action === 'screenshot' || action === 'observe' || action === 'isolated_capture') {
       return { isVerify: true, summary: `computer_use(${action})` }
     }
+  }
+  if (tc.name === 'browser_screenshot') {
+    return { isVerify: true, summary: 'browser_screenshot' }
   }
   return { isVerify: false, summary: '' }
 }

@@ -50,20 +50,44 @@ export function registerComputerUseHandlers(): void {
     })
   })
 
-  // ---------- 操控电脑（pi-computer-use）启停 ----------
+  // ---------- 操控电脑（原生 Rust 引擎优先 + PiBridge 兼容兜底）启停 ----------
   ipcMain.handle('computer-use:start', async () => {
+    const { desktopEngineBridge } = await import('@main/tools/ComputerUse/DesktopEngineBridge')
+    const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
+    let nativeReady = false
+    if (desktopEngineBridge.hasBinary()) {
+      nativeReady = await desktopEngineBridge.ensureReady().catch(() => false)
+    }
+    let piReady = false
+    let piErr = ''
     try {
-      const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
       await piBridge.ensureReady()
-      return { success: true, running: true }
+      piReady = true
     } catch (e) {
-      return { success: false, running: false, error: (e as Error).message }
+      piErr = (e as Error).message
+    }
+    if (nativeReady || piReady) {
+      return {
+        success: true,
+        running: true,
+        engine: nativeReady ? 'ximo-desktop-engine' : 'pi-bridge',
+      }
+    }
+    return {
+      success: false,
+      running: false,
+      error: piErr || '桌面引擎与 Windows Helper 均不可用，请检查安装包 prebuilt/win-x64 目录',
     }
   })
   ipcMain.handle('computer-use:stop', async () => {
     try {
+      const { desktopEngineBridge } = await import('@main/tools/ComputerUse/DesktopEngineBridge')
+      await desktopEngineBridge.releaseAll().catch(() => {})
+      desktopEngineBridge.dispose()
       const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
       piBridge.dispose()
+      const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+      await appIsolationManager.releaseAll().catch(() => {})
       const { computerOverlay } = await import('@main/ComputerOverlay/overlay-manager')
       void computerOverlay.hide()
       return { success: true, running: false }
@@ -72,11 +96,34 @@ export function registerComputerUseHandlers(): void {
     }
   })
   ipcMain.handle('computer-use:status', async () => {
+    const { desktopEngineBridge } = await import('@main/tools/ComputerUse/DesktopEngineBridge')
     const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
-    return { running: piBridge.ready }
+    return {
+      running: desktopEngineBridge.ready || piBridge.ready,
+      engine: desktopEngineBridge.ready ? 'ximo-desktop-engine' : (piBridge.ready ? 'pi-bridge' : 'none'),
+    }
   })
   ipcMain.handle('computer-use:diagnose', async () => {
+    const { desktopEngineBridge, DESKTOP_ENGINE_PATH } = await import('@main/tools/ComputerUse/DesktopEngineBridge')
     const { piBridge, WINDOWS_HELPER_PATH } = await import('@main/tools/ComputerUse/PiBridge')
+
+    // 优先诊断常驻原生 Rust 引擎
+    if (desktopEngineBridge.hasBinary()) {
+      try {
+        const ok = await desktopEngineBridge.ensureReady()
+        if (ok) {
+          const res = await desktopEngineBridge.command<{ windows?: Array<{ title?: string }> }>('list_windows', {}, 6_000)
+          const titles = (res?.windows ?? []).map((w) => String(w?.title || '')).filter(Boolean)
+          return {
+            running: true,
+            helperPath: DESKTOP_ENGINE_PATH,
+            windowCount: titles.length,
+            sampleWindows: titles.slice(0, 6),
+          }
+        }
+      } catch { /* 回退诊断 PiBridge */ }
+    }
+
     try {
       await piBridge.ensureReady()
       const roots = await piBridge.command<{ roots?: Array<{ title?: string }> }>('listRoots', {}, 8_000)
@@ -107,8 +154,13 @@ export function registerComputerUseHandlers(): void {
         defCtrl.abort()
         setDefaultController(null)
       }
+      const { desktopEngineBridge } = await import('@main/tools/ComputerUse/DesktopEngineBridge')
+      await desktopEngineBridge.releaseAll().catch(() => {})
+      desktopEngineBridge.dispose()
       const { piBridge } = await import('@main/tools/ComputerUse/PiBridge')
       piBridge.dispose()
+      const { appIsolationManager } = await import('@main/tools/ComputerUse/AppIsolation/AppIsolationManager')
+      await appIsolationManager.releaseAll().catch(() => {})
       const { computerOverlay } = await import('@main/ComputerOverlay/overlay-manager')
       void computerOverlay.hide()
       return { success: true, running: false }

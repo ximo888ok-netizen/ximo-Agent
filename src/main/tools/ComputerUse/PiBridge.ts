@@ -156,20 +156,27 @@ class PiComputerUseBridge {
    * 自动部署 Helper：从项目 prebuilt 目录复制 windows-bridge.exe 到 userData
    */
   private async autoDeployHelper(): Promise<boolean> {
-    const { existsSync } = await import('fs')
-    const { join, dirname } = await import('path')
+    const { existsSync, copyFileSync } = await import('fs')
 
-    // 从 prebuilt 目录复制已编译的 Helper（主项目自包含，无外部依赖）
-    // app.getAppPath() 在开发模式返回项目根目录，打包后返回 app.asar 路径（Electron 的 fs 补丁支持 asar 读取）
-    const src = join(app.getAppPath(), 'prebuilt', 'win-x64', 'windows-bridge.exe')
-    if (!existsSync(src)) {
+    // 从 prebuilt 目录复制已编译的 Helper（打包态优先读 app.asar.unpacked，避免 asar 内直接复制异常）
+    const candidates: string[] = []
+    const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    if (resPath) {
+      candidates.push(join(resPath, 'app.asar.unpacked', 'prebuilt', 'win-x64', 'windows-bridge.exe'))
+    }
+    try {
+      candidates.push(join(app.getAppPath(), 'prebuilt', 'win-x64', 'windows-bridge.exe'))
+    } catch { /* ignore */ }
+    candidates.push(join(process.cwd(), 'prebuilt', 'win-x64', 'windows-bridge.exe'))
+
+    const src = candidates.find((p) => existsSync(p))
+    if (!src) {
       console.warn('[pi-computer-use] 未找到 windows-bridge.exe，自动部署失败。')
       return false
     }
 
     try {
       await mkdir(dirname(WINDOWS_HELPER_PATH), { recursive: true })
-      const { copyFileSync } = await import('fs')
       copyFileSync(src, WINDOWS_HELPER_PATH)
       return true
     } catch (e) {

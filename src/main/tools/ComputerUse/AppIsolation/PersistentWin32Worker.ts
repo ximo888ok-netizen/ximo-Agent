@@ -11,6 +11,8 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
+import { writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import type { HarnessOp } from './win32-harness-script'
 
@@ -57,6 +59,7 @@ public class XimoResidentHarness {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT pt);
@@ -67,6 +70,17 @@ public class XimoResidentHarness {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    static readonly HashSet<string> IgnoredClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "CEF-OSC-WIDGET", "Windows.UI.Core.CoreWindow"
+    };
+    static readonly HashSet<string> IgnoredProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "TextInputHost", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "LockApp", "NVIDIA Overlay"
+    };
+    static readonly HashSet<string> IgnoredTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Program Manager", "NVIDIA GeForce Overlay", "Windows Input Experience", "Default IME", "MSCTFIME UI"
+    };
 
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
     static readonly IntPtr HWND_TOP = new IntPtr(0);
@@ -106,16 +120,31 @@ public class XimoResidentHarness {
             var title = sb.ToString().Trim();
             if (string.IsNullOrEmpty(title)) return true;
             if (title.IndexOf("XimoAgent", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (IgnoredTitles.Contains(title)) return true;
+
+            var clsSb = new StringBuilder(128);
+            GetClassName(h, clsSb, 128);
+            var cls = clsSb.ToString().Trim();
+            if (IgnoredClasses.Contains(cls)) return true;
+
+            bool isMin = IsIconic(h);
+            int cloaked = 0;
+            if (!isMin && DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+
             uint pid; GetWindowThreadProcessId(h, out pid);
             string app = "";
             try { app = Process.GetProcessById((int)pid).ProcessName; } catch {}
+            if (!string.IsNullOrEmpty(app) && IgnoredProcesses.Contains(app)) return true;
+
             RECT r; GetWindowRect(h, out r);
             int w = r.Right - r.Left, ht = r.Bottom - r.Top;
-            if (w < 80 || ht < 60) return true;
+            // 保留最小化的真实应用窗口（最小化时 GetWindowRect 高度仅 ~28px，不能用 <60 误杀微信/Edge/ChatGPT！）
+            if (!isMin && (w < 80 || ht < 60)) return true;
+
             list.Add(new Dictionary<string, object> {
                 {"hwnd", h.ToInt64().ToString()}, {"pid", (int)pid}, {"appName", app}, {"title", title},
-                {"x", r.Left}, {"y", r.Top}, {"width", w}, {"height", ht},
-                {"isMinimized", IsIconic(h)}, {"isFocused", h == fg}
+                {"x", r.Left}, {"y", r.Top}, {"width", isMin ? 1280 : w}, {"height", isMin ? 800 : ht},
+                {"isMinimized", isMin}, {"isFocused", h == fg}
             });
             return true;
         }, IntPtr.Zero);
@@ -153,6 +182,57 @@ public class XimoResidentHarness {
         return new Dictionary<string, object>{{"ok", true}};
     }
 
+    public static Dictionary<string, object> CaptureScreenMemoryJpeg(int maxDim, long quality) {
+        int w = GetSystemMetrics(0);
+        int ht = GetSystemMetrics(1);
+        if (w <= 0 || ht <= 0) return new Dictionary<string, object>{{"ok", false}, {"error", "无法获取屏幕分辨率"}};
+
+        using (var rawBmp = new Bitmap(w, ht, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(rawBmp)) {
+                g.CopyFromScreen(0, 0, 0, 0, new Size(w, ht), CopyPixelOperation.SourceCopy);
+            }
+            int outW = w, outH = ht;
+            if (maxDim > 0 && (w > maxDim || ht > maxDim)) {
+                double s = (double)maxDim / Math.Max(w, ht);
+                outW = Math.Max(1, (int)Math.Round(w * s));
+                outH = Math.Max(1, (int)Math.Round(ht * s));
+            }
+            Bitmap targetBmp = rawBmp;
+            Bitmap resized = null;
+            if (outW != w || outH != ht) {
+                resized = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+                using (var rg = Graphics.FromImage(resized)) {
+                    rg.InterpolationMode = InterpolationMode.Bilinear;
+                    rg.DrawImage(rawBmp, 0, 0, outW, outH);
+                }
+                targetBmp = resized;
+            }
+            try {
+                using (var ms = new MemoryStream()) {
+                    if (JpegCodec != null) {
+                        var ep = new EncoderParameters(1);
+                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                        targetBmp.Save(ms, JpegCodec, ep);
+                        var b64 = Convert.ToBase64String(ms.ToArray());
+                        return new Dictionary<string, object>{
+                            {"ok", true}, {"width", outW}, {"height", outH},
+                            {"screenshot", "data:image/jpeg;base64," + b64}
+                        };
+                    } else {
+                        targetBmp.Save(ms, ImageFormat.Png);
+                        var b64 = Convert.ToBase64String(ms.ToArray());
+                        return new Dictionary<string, object>{
+                            {"ok", true}, {"width", outW}, {"height", outH},
+                            {"screenshot", "data:image/png;base64," + b64}
+                        };
+                    }
+                }
+            } finally {
+                if (resized != null) resized.Dispose();
+            }
+        }
+    }
+
     public static Dictionary<string, object> CaptureMemoryJpeg(long hwndVal, int maxDim, long quality) {
         var h = new IntPtr(hwndVal);
         if (!IsWindow(h)) return new Dictionary<string, object>{{"ok", false}, {"error", "目标窗口已关闭"}};
@@ -166,13 +246,20 @@ public class XimoResidentHarness {
         if (w <= 0 || ht <= 0) return new Dictionary<string, object>{{"ok", false}, {"error", "窗口尺寸无效"}};
 
         using (var rawBmp = new Bitmap(w, ht, PixelFormat.Format32bppArgb)) {
+            bool captured = false;
             using (var g = Graphics.FromImage(rawBmp)) {
                 IntPtr hdc = g.GetHdc();
-                bool ok = PrintWindow(h, hdc, 2);
-                if (!ok) ok = PrintWindow(h, hdc, 0);
+                captured = PrintWindow(h, hdc, 2);
+                if (!captured) captured = PrintWindow(h, hdc, 0);
                 g.ReleaseHdc(hdc);
-                if (!ok) return new Dictionary<string, object>{{"ok", false}, {"error", "PrintWindow 捕获失败"}};
+                if (!captured) {
+                    try {
+                        g.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(w, ht), CopyPixelOperation.SourceCopy);
+                        captured = true;
+                    } catch {}
+                }
             }
+            if (!captured) return new Dictionary<string, object>{{"ok", false}, {"error", "PrintWindow 与屏幕区域捕获均失败"}};
             int outW = w, outH = ht;
             if (maxDim > 0 && (w > maxDim || ht > maxDim)) {
                 double s = (double)maxDim / Math.Max(w, ht);
@@ -427,6 +514,11 @@ while ($true) {
                 $q  = if ($a.quality) { [long]$a.quality } else { 72 }
                 [XimoResidentHarness]::CaptureMemoryJpeg([long]$a.hwnd, $md, $q)
             }
+            'screen_capture' {
+                $md = if ($a.maxDim) { [int]$a.maxDim } else { 1280 }
+                $q  = if ($a.quality) { [long]$a.quality } else { 72 }
+                [XimoResidentHarness]::CaptureScreenMemoryJpeg($md, $q)
+            }
             'click'        { [XimoResidentHarness]::Click([long]$a.hwnd, [int]$a.x, [int]$a.y, [string]$a.button, $false) }
             'double_click' { [XimoResidentHarness]::Click([long]$a.hwnd, [int]$a.x, [int]$a.y, 'left', $true) }
             'scroll'       { [XimoResidentHarness]::Scroll([long]$a.hwnd, [int]$a.x, [int]$a.y, [int]$a.delta) }
@@ -474,7 +566,7 @@ class PersistentWin32Worker {
     return this.startPromise
   }
 
-  async call(op: HarnessOp | 'ping', args: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<unknown> {
+  async call(op: HarnessOp | 'ping' | 'screen_capture', args: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<unknown> {
     await this.ensureStarted()
     const child = this.child
     if (!child || child.exitCode !== null || child.killed) {
@@ -520,10 +612,12 @@ class PersistentWin32Worker {
 
   private spawnWorker(): Promise<void> {
     this.dispose()
-    const encoded = Buffer.from(WORKER_SCRIPT, 'utf16le').toString('base64')
+    // 写入 UTF-8 BOM 临时 .ps1 并通过 -File 启动：彻底规避 -EncodedCommand 超过 Windows 32,767 字符 CreateProcess 上限导致必崩的问题！
+    const scriptPath = join(tmpdir(), 'ximo-resident-win32-worker.ps1')
+    writeFileSync(scriptPath, '\uFEFF' + WORKER_SCRIPT, 'utf8')
     const child = spawn(
       PS_EXE,
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
       { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
     )
     child.stdout.setEncoding('utf8')

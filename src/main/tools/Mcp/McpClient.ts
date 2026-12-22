@@ -111,7 +111,7 @@ export class McpClient {
     await this.sendRequest('initialize', {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: { roots: { listChanged: false } },
-      clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.1' }
+      clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.2' }
     })
 
     // 发送 initialized 通知
@@ -137,7 +137,7 @@ export class McpClient {
       params: {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { roots: { listChanged: false } },
-        clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.1' }
+        clientInfo: { name: 'ximo-agent', version: app?.getVersion?.() ?? '1.5.2' }
       }
     })
 

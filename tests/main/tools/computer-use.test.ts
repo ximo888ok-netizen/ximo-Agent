@@ -6,6 +6,19 @@ vi.mock('../../../src/main/tools/ComputerUse/PiBridge', () => ({
   WINDOWS_HELPER_PATH: '/mocked/windows-bridge.exe'
 }))
 
+// Mock 原生 Rust 引擎桥 — 避免本机存在 prebuilt/ximo-desktop-engine.exe 时测试误走真实引擎
+vi.mock('../../../src/main/tools/ComputerUse/DesktopEngineBridge', () => ({
+  desktopEngineBridge: {
+    ready: false,
+    hasBinary: () => false,
+    ensureReady: async () => false,
+    command: vi.fn(),
+    onSafetyEvent: () => () => {},
+    dispose: () => {},
+  },
+  DESKTOP_ENGINE_PATH: '/mocked/ximo-desktop-engine.exe'
+}))
+
 import { piBridge } from '../../../src/main/tools/ComputerUse/PiBridge'
 import {
   doScreenshot, doObserve, doFindWindow,
@@ -56,34 +69,39 @@ describe('ComputerUse — lookId 传递修复', () => {
   describe('doObserve — lookId 提取', () => {
     it('look 响应含 lookId 时，stateId 应为 lookId', async () => {
       mockedCommand.mockResolvedValueOnce(lookResponse({ lookId: 'look_5', stateId: '' }))
-      const r = await doObserve(makeToolCall('t1', 'computer_use', { action: 'observe' }))
+      const r = await doObserve(makeToolCall('t1', 'computer_use', { action: 'observe', window: '@w1' }))
       expect(r.metadata!.stateId).toBe('look_5')
       expect(r.content).toContain('look_5')
     })
 
     it('look 响应含 stateId 时优先使用 stateId', async () => {
       mockedCommand.mockResolvedValueOnce(lookResponse({ lookId: 'look_2', stateId: 'state_abc' }))
-      const r = await doObserve(makeToolCall('t2', 'computer_use', { action: 'observe' }))
+      const r = await doObserve(makeToolCall('t2', 'computer_use', { action: 'observe', window: '@w1' }))
       expect(r.metadata!.stateId).toBe('state_abc')
     })
 
     it('无 stateId 且无 lookId 时为空字符串', async () => {
       mockedCommand.mockResolvedValueOnce({ outline: { ref: '@e1', role: 'Window' } })
-      const r = await doObserve(makeToolCall('t3', 'computer_use', { action: 'observe' }))
+      const r = await doObserve(makeToolCall('t3', 'computer_use', { action: 'observe', window: '@w1' }))
       expect(r.metadata!.stateId).toBe('')
     })
 
     it('无 outline 时返回提示', async () => {
       mockedCommand.mockResolvedValueOnce({ lookId: 'look_1' })
-      const r = await doObserve(makeToolCall('t4', 'computer_use', { action: 'observe' }))
+      const r = await doObserve(makeToolCall('t4', 'computer_use', { action: 'observe', window: '@w1' }))
       expect(r.content).toContain('未获取到 UI 大纲')
     })
   })
 
   describe('doScreenshot — lookId 提取', () => {
     it('从 look 响应中提取 lookId 作为 stateId', async () => {
-      mockedCommand.mockResolvedValueOnce(lookResponse({ lookId: 'look_3', stateId: '', outline: undefined }))
-      const r = await doScreenshot(makeToolCall('t1', 'computer_use', { action: 'screenshot' }))
+      mockedCommand.mockResolvedValueOnce(lookResponse({
+        lookId: 'look_3',
+        stateId: '',
+        outline: undefined,
+        image: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      }))
+      const r = await doScreenshot(makeToolCall('t1', 'computer_use', { action: 'screenshot', window: '@w1' }))
       expect(r.metadata!.stateId).toBe('look_3')
     })
   })
@@ -241,9 +259,10 @@ describe('ComputerUse — lookId 传递修复', () => {
       expect(r.content).toContain('超时')
     })
 
-    it('缺少 text 返回错误', async () => {
-      const r = await doWait(makeToolCall('t3', 'computer_use', { action: 'wait' }))
-      expect(r.success).toBe(false)
+    it('缺少 text 时执行安全定时等待', async () => {
+      const r = await doWait(makeToolCall('t3', 'computer_use', { action: 'wait', timeoutMs: 100 }))
+      expect(r.success).toBe(true)
+      expect(r.content).toContain('已等待')
     })
   })
 
@@ -260,7 +279,7 @@ describe('ComputerUse — lookId 传递修复', () => {
 
     it('优先使用 stateId 字段', async () => {
       mockedCommand.mockResolvedValueOnce(lookResponse({ lookId: 'look_2', stateId: 'state_xyz' }))
-      const r = await tool.execute(makeToolCall('t2', 'observe_ui', {}), undefined)
+      const r = await tool.execute(makeToolCall('t2', 'observe_ui', { root: '@w2' }), undefined)
       expect(r.metadata!.stateId).toBe('state_xyz')
     })
   })

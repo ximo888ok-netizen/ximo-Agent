@@ -21,54 +21,58 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
   if (!ref) return error(toolCall.id, 'click_element 需要 ref 参数（@uN / @eN 引用或控件名）')
 
   if (await canUseDesktopEngine()) {
-    const act = await desktopEngineBridge.command<{
-      ok: boolean
-      detail: string
-      screenX?: number
-      screenY?: number
-      via?: string
-      elapsedMs?: number
-    }>('uia_act', { query: ref, uiaAction: 'invoke' }, 10_000)
-
-    // 同步元素真实中心坐标到全屏独立虚拟光标
-    if (typeof act.screenX === 'number' && typeof act.screenY === 'number' && (act.screenX > 0 || act.screenY > 0)) {
-      void computerOverlay.emitAction({
-        actionLabel: `点击元素 ${ref}`,
-        cursorTag: '精准点击',
-        mode: 'acting',
-        x: act.screenX,
-        y: act.screenY,
-        click: true,
-      })
-    }
-
-    // 事件驱动智能等待画面变化并回传低体积 JPEG
-    let screenshot: string | undefined
     try {
-      const changed = await desktopEngineBridge.command<{ screenshot?: string }>(
-        'wait_change',
-        { timeoutMs: 700, maxDim: 1024, quality: 0.70 },
-        3_000,
-      )
-      screenshot = changed.screenshot
-    } catch { /* 忽略截图异常 */ }
+      const act = await desktopEngineBridge.command<{
+        ok: boolean
+        detail: string
+        screenX?: number
+        screenY?: number
+        via?: string
+        elapsedMs?: number
+      }>('uia_act', { query: ref, uiaAction: 'invoke' }, 10_000)
 
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已点击 ${ref}（${act.detail} · ${act.via ?? 'uia'} · ${act.elapsedMs ?? 0}ms）`,
-      success: true,
-      displayType: 'text',
-      ...(screenshot ? { screenshot } : {}),
-      metadata: {
-        action: 'click_element',
-        engine: 'ximo-desktop-engine',
-        ref,
-        via: act.via,
-        screenX: act.screenX,
-        screenY: act.screenY,
-        elapsedMs: act.elapsedMs,
-      },
+      // 同步元素真实中心坐标到全屏独立虚拟光标
+      if (typeof act.screenX === 'number' && typeof act.screenY === 'number' && (act.screenX > 0 || act.screenY > 0)) {
+        void computerOverlay.emitAction({
+          actionLabel: `点击元素 ${ref}`,
+          cursorTag: '精准点击',
+          mode: 'acting',
+          x: act.screenX,
+          y: act.screenY,
+          click: true,
+        })
+      }
+
+      // 事件驱动智能等待画面变化并回传低体积 JPEG
+      let screenshot: string | undefined
+      try {
+        const changed = await desktopEngineBridge.command<{ screenshot?: string }>(
+          'wait_change',
+          { timeoutMs: 700, maxDim: 1024, quality: 0.70 },
+          3_000,
+        )
+        screenshot = changed.screenshot
+      } catch { /* 忽略截图异常 */ }
+
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已点击 ${ref}（${act.detail} · ${act.via ?? 'uia'} · ${act.elapsedMs ?? 0}ms）`,
+        success: true,
+        displayType: 'text',
+        ...(screenshot ? { screenshot } : {}),
+        metadata: {
+          action: 'click_element',
+          engine: 'ximo-desktop-engine',
+          ref,
+          via: act.via,
+          screenX: act.screenX,
+          screenY: act.screenY,
+          elapsedMs: act.elapsedMs,
+        },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 click_element 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -82,12 +86,18 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
 
   let screenshot: string | undefined
   try {
-    const lookResult = await piBridge.command<Record<string, unknown>>('look', {
-      readText: 'never', includeImage: true, maxDimension: 800
-    }, 8_000)
-    const img = lookResult?.image
-    if (img && typeof img === 'string') {
-      screenshot = img.startsWith('data:') ? img : `data:image/png;base64,${img}`
+    const rootsRes = await piBridge.command<{ roots?: Array<Record<string, unknown>> }>('listRoots', {}, 5_000)
+    const roots = Array.isArray(rootsRes?.roots) ? rootsRes.roots : []
+    const focused = roots.find((r) => r.isFocused === true) ?? roots[0]
+    const rootRef = (focused?.rootRef as string) || ''
+    if (rootRef) {
+      const lookResult = await piBridge.command<Record<string, unknown>>('look', {
+        rootRef, windowRef: rootRef, readText: 'auto', includeImage: true, maxDimension: 800
+      }, 8_000)
+      const img = lookResult?.image
+      if (img && typeof img === 'string') {
+        screenshot = img.startsWith('data:') ? img : `data:image/png;base64,${img}`
+      }
     }
   } catch { /* 忽略截图失败 */ }
 
@@ -110,32 +120,36 @@ export async function doSetText(toolCall: ToolCall): Promise<ToolResult> {
   if (!ref) return error(toolCall.id, 'set_text 需要 ref 参数')
 
   if (await canUseDesktopEngine()) {
-    const act = await desktopEngineBridge.command<{
-      ok: boolean
-      detail: string
-      screenX?: number
-      screenY?: number
-      via?: string
-      elapsedMs?: number
-    }>('uia_act', { query: ref, uiaAction: 'set_value', value: text }, 10_000)
+    try {
+      const act = await desktopEngineBridge.command<{
+        ok: boolean
+        detail: string
+        screenX?: number
+        screenY?: number
+        via?: string
+        elapsedMs?: number
+      }>('uia_act', { query: ref, uiaAction: 'set_value', value: text }, 10_000)
 
-    if (typeof act.screenX === 'number' && typeof act.screenY === 'number' && (act.screenX > 0 || act.screenY > 0)) {
-      void computerOverlay.emitAction({
-        actionLabel: `写入文本 → ${ref}`,
-        cursorTag: '秒速写入',
-        mode: 'turbo',
-        x: act.screenX,
-        y: act.screenY,
-      })
-    }
+      if (typeof act.screenX === 'number' && typeof act.screenY === 'number' && (act.screenX > 0 || act.screenY > 0)) {
+        void computerOverlay.emitAction({
+          actionLabel: `写入文本 → ${ref}`,
+          cursorTag: '秒速写入',
+          mode: 'turbo',
+          x: act.screenX,
+          y: act.screenY,
+        })
+      }
 
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已通过 UIA ValuePattern 秒速写入 ${ref}（${text.length} 字符 · ${act.elapsedMs ?? 0}ms）`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'set_text', engine: 'ximo-desktop-engine', ref, textLength: text.length, elapsedMs: act.elapsedMs },
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已通过 UIA ValuePattern 秒速写入 ${ref}（${text.length} 字符 · ${act.elapsedMs ?? 0}ms）`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'set_text', engine: 'ximo-desktop-engine', ref, textLength: text.length, elapsedMs: act.elapsedMs },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 set_text 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -181,18 +195,22 @@ export async function doMouseClick(toolCall: ToolCall): Promise<ToolResult> {
   const clickCount = Number(toolCall.arguments.clickCount) || 1
 
   if (await canUseDesktopEngine()) {
-    const res = await desktopEngineBridge.command<{ elapsedMs?: number }>(
-      'mouse_click',
-      { x, y, button, clickCount },
-      6_000,
-    )
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已点击 (${x}, ${y}) [${button}${clickCount > 1 ? `×${clickCount}` : ''}] · ${res.elapsedMs ?? 0}ms`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'mouse_click', engine: 'ximo-desktop-engine', x, y, button, clickCount, elapsedMs: res.elapsedMs },
+    try {
+      const res = await desktopEngineBridge.command<{ elapsedMs?: number }>(
+        'mouse_click',
+        { x, y, button, clickCount },
+        6_000,
+      )
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已点击 (${x}, ${y}) [${button}${clickCount > 1 ? `×${clickCount}` : ''}] · ${res.elapsedMs ?? 0}ms`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'mouse_click', engine: 'ximo-desktop-engine', x, y, button, clickCount, elapsedMs: res.elapsedMs },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 mouse_click 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -217,14 +235,18 @@ export async function doMouseMove(toolCall: ToolCall): Promise<ToolResult> {
   const y = Number(toolCall.arguments.y) || 0
 
   if (await canUseDesktopEngine()) {
-    await desktopEngineBridge.command('mouse_move', { x, y }, 5_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 鼠标已移动到 (${x}, ${y})`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'mouse_move', engine: 'ximo-desktop-engine', x, y },
+    try {
+      await desktopEngineBridge.command('mouse_move', { x, y }, 5_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 鼠标已移动到 (${x}, ${y})`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'mouse_move', engine: 'ximo-desktop-engine', x, y },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 mouse_move 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -246,14 +268,18 @@ export async function doMouseDrag(toolCall: ToolCall): Promise<ToolResult> {
   if (path.length < 2) return error(toolCall.id, 'mouse_drag 需要 path 参数（至少 2 个坐标点）')
 
   if (await canUseDesktopEngine()) {
-    await desktopEngineBridge.command('mouse_drag', { path }, 10_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已拖拽 ${path.length} 个路径点`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'mouse_drag', engine: 'ximo-desktop-engine', pathLength: path.length },
+    try {
+      await desktopEngineBridge.command('mouse_drag', { path }, 10_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已拖拽 ${path.length} 个路径点`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'mouse_drag', engine: 'ximo-desktop-engine', pathLength: path.length },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 mouse_drag 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -280,14 +306,18 @@ export async function doMouseScroll(toolCall: ToolCall): Promise<ToolResult> {
   const scrollY = Number(toolCall.arguments.scrollY) || 0
 
   if (await canUseDesktopEngine()) {
-    await desktopEngineBridge.command('mouse_scroll', { x, y, scrollX, scrollY }, 6_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已滚动 (${scrollX}, ${scrollY}) at (${x}, ${y})`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'mouse_scroll', engine: 'ximo-desktop-engine', x, y, scrollX, scrollY },
+    try {
+      await desktopEngineBridge.command('mouse_scroll', { x, y, scrollX, scrollY }, 6_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已滚动 (${scrollX}, ${scrollY}) at (${x}, ${y})`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'mouse_scroll', engine: 'ximo-desktop-engine', x, y, scrollX, scrollY },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 mouse_scroll 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -314,14 +344,18 @@ export async function doKeyPress(toolCall: ToolCall): Promise<ToolResult> {
     : [String(toolCall.arguments.keys || 'Enter')]
 
   if (await canUseDesktopEngine()) {
-    const res = await desktopEngineBridge.command<{ elapsedMs?: number }>('key_press', { keys }, 6_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已按键 [${keys.join('+')}] · ${res.elapsedMs ?? 0}ms`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'key_press', engine: 'ximo-desktop-engine', keys, elapsedMs: res.elapsedMs },
+    try {
+      const res = await desktopEngineBridge.command<{ elapsedMs?: number }>('key_press', { keys }, 6_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已按键 [${keys.join('+')}] · ${res.elapsedMs ?? 0}ms`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'key_press', engine: 'ximo-desktop-engine', keys, elapsedMs: res.elapsedMs },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 key_press 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -345,14 +379,18 @@ export async function doKeyType(toolCall: ToolCall): Promise<ToolResult> {
   if (!text) return error(toolCall.id, 'key_type 需要 text 参数')
 
   if (await canUseDesktopEngine()) {
-    const res = await desktopEngineBridge.command<{ via?: string; elapsedMs?: number }>('key_type', { text }, 10_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: `✅ 已输入 ${text.length} 字符（${res.via ?? 'sendinput'} · ${res.elapsedMs ?? 0}ms）`,
-      success: true,
-      displayType: 'text',
-      metadata: { action: 'key_type', engine: 'ximo-desktop-engine', textLength: text.length, via: res.via, elapsedMs: res.elapsedMs },
+    try {
+      const res = await desktopEngineBridge.command<{ via?: string; elapsedMs?: number }>('key_type', { text }, 10_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `✅ 已输入 ${text.length} 字符（${res.via ?? 'sendinput'} · ${res.elapsedMs ?? 0}ms）`,
+        success: true,
+        displayType: 'text',
+        metadata: { action: 'key_type', engine: 'ximo-desktop-engine', textLength: text.length, via: res.via, elapsedMs: res.elapsedMs },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 key_type 失败，降级 PiBridge:', (e as Error).message)
     }
   }
 
@@ -380,25 +418,41 @@ export async function doWait(toolCall: ToolCall): Promise<ToolResult> {
 
   // 事件驱动画面变化等待（无需传入 text）：一旦检测到屏幕更新并稳定 120ms 立即返回最新 JPEG
   if ((!text || until === 'change') && (await canUseDesktopEngine())) {
-    const res = await desktopEngineBridge.command<{
-      changed?: boolean
-      screenshot?: string
-      elapsedMs?: number
-    }>('wait_change', { timeoutMs: Math.min(timeoutMs, 8_000), maxDim: 1280, quality: 0.70 }, timeoutMs + 2_000)
-    return {
-      toolCallId: toolCall.id,
-      toolName: 'computer_use',
-      content: res.changed
-        ? `✅ 画面已更新并稳定（耗时 ${res.elapsedMs ?? 0}ms）`
-        : `⏰ 在 ${Math.min(timeoutMs, 8_000)}ms 内画面未发生明显变化`,
-      success: true,
-      displayType: 'text',
-      ...(res.screenshot ? { screenshot: res.screenshot } : {}),
-      metadata: { action: 'wait', engine: 'ximo-desktop-engine', changed: Boolean(res.changed), elapsedMs: res.elapsedMs },
+    try {
+      const res = await desktopEngineBridge.command<{
+        changed?: boolean
+        screenshot?: string
+        elapsedMs?: number
+      }>('wait_change', { timeoutMs: Math.min(timeoutMs, 8_000), maxDim: 1280, quality: 0.70 }, timeoutMs + 2_000)
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: res.changed
+          ? `✅ 画面已更新并稳定（耗时 ${res.elapsedMs ?? 0}ms）`
+          : `⏰ 在 ${Math.min(timeoutMs, 8_000)}ms 内画面未发生明显变化`,
+        success: true,
+        displayType: 'text',
+        ...(res.screenshot ? { screenshot: res.screenshot } : {}),
+        metadata: { action: 'wait', engine: 'ximo-desktop-engine', changed: Boolean(res.changed), elapsedMs: res.elapsedMs },
+      }
+    } catch (e) {
+      console.warn('[ComputerUse] 原生引擎 wait_change 失败，降级定时等待:', (e as Error).message)
     }
   }
 
-  if (!text) return error(toolCall.id, 'wait 需要 text 参数（或在原生引擎下使用 until="change" 等待画面更新）')
+  // 无 text 时（例如单纯等待界面动画/加载完成），平滑执行安全定时等待而非直接报错
+  if (!text) {
+    const waitMs = Math.max(100, Math.min(timeoutMs, 5_000))
+    await new Promise((r) => setTimeout(r, waitMs))
+    return {
+      toolCallId: toolCall.id,
+      toolName: 'computer_use',
+      content: `✅ 已等待 ${waitMs}ms，可继续截屏或观察确认界面状态。`,
+      success: true,
+      displayType: 'text',
+      metadata: { action: 'wait', waitedMs: waitMs },
+    }
+  }
 
   const result = await piBridge.command<Record<string, unknown>>('uiaWaitFor', { text, until, timeoutMs }, timeoutMs + 5_000)
   const satisfied = result?.satisfied !== false

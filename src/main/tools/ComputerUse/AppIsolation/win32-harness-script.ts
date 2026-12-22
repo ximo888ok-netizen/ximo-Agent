@@ -44,6 +44,7 @@ public class XimoAppHarness {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT r);
@@ -56,6 +57,17 @@ public class XimoAppHarness {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    static readonly HashSet<string> IgnoredClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "CEF-OSC-WIDGET", "Windows.UI.Core.CoreWindow"
+    };
+    static readonly HashSet<string> IgnoredProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "TextInputHost", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "LockApp", "NVIDIA Overlay"
+    };
+    static readonly HashSet<string> IgnoredTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Program Manager", "NVIDIA GeForce Overlay", "Windows Input Experience", "Default IME", "MSCTFIME UI"
+    };
 
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
     static readonly IntPtr HWND_TOP = new IntPtr(0);
@@ -92,16 +104,29 @@ public class XimoAppHarness {
             var title = sb.ToString().Trim();
             if (string.IsNullOrEmpty(title)) return true;
             if (title.IndexOf("XimoAgent", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (IgnoredTitles.Contains(title)) return true;
+
+            var clsSb = new StringBuilder(128);
+            GetClassName(h, clsSb, 128);
+            if (IgnoredClasses.Contains(clsSb.ToString().Trim())) return true;
+
+            bool isMin = IsIconic(h);
+            int cloaked = 0;
+            if (!isMin && DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+
             uint pid; GetWindowThreadProcessId(h, out pid);
             string app = "";
             try { app = Process.GetProcessById((int)pid).ProcessName; } catch {}
+            if (!string.IsNullOrEmpty(app) && IgnoredProcesses.Contains(app)) return true;
+
             RECT r; GetWindowRect(h, out r);
             int w = r.Right - r.Left, ht = r.Bottom - r.Top;
-            if (w < 80 || ht < 60) return true;
+            if (!isMin && (w < 80 || ht < 60)) return true;
+
             list.Add(new Dictionary<string, object> {
                 {"hwnd", h.ToInt64().ToString()}, {"pid", (int)pid}, {"appName", app}, {"title", title},
-                {"x", r.Left}, {"y", r.Top}, {"width", w}, {"height", ht},
-                {"isMinimized", IsIconic(h)}, {"isFocused", h == fg}
+                {"x", r.Left}, {"y", r.Top}, {"width", isMin ? 1280 : w}, {"height", isMin ? 800 : ht},
+                {"isMinimized", isMin}, {"isFocused", h == fg}
             });
             return true;
         }, IntPtr.Zero);
@@ -151,16 +176,38 @@ public class XimoAppHarness {
         int w = r.Right - r.Left, ht = r.Bottom - r.Top;
         if (w <= 0 || ht <= 0) return new Dictionary<string, object>{{"ok", false}, {"error", "窗口尺寸无效"}};
         using (var bmp = new Bitmap(w, ht, PixelFormat.Format32bppArgb)) {
+            bool captured = false;
             using (var g = Graphics.FromImage(bmp)) {
                 IntPtr hdc = g.GetHdc();
-                bool ok = PrintWindow(h, hdc, 2); // PW_RENDERFULLCONTENT
-                if (!ok) ok = PrintWindow(h, hdc, 0);
+                captured = PrintWindow(h, hdc, 2); // PW_RENDERFULLCONTENT
+                if (!captured) captured = PrintWindow(h, hdc, 0);
                 g.ReleaseHdc(hdc);
-                if (!ok) return new Dictionary<string, object>{{"ok", false}, {"error", "PrintWindow 捕获失败"}};
+                if (!captured) {
+                    try {
+                        g.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(w, ht), CopyPixelOperation.SourceCopy);
+                        captured = true;
+                    } catch {}
+                }
             }
-            bmp.Save(outPath, ImageFormat.Png);
+            if (!captured) return new Dictionary<string, object>{{"ok", false}, {"error", "PrintWindow 与屏幕区域捕获均失败"}};
+            // 优先内存编码返回（零磁盘依赖，彻底杜绝目录未创建导致的「GDI+ 中发生一般性错误」）
+            using (var ms = new MemoryStream()) {
+                bmp.Save(ms, ImageFormat.Png);
+                var bytes = ms.ToArray();
+                try {
+                    if (!string.IsNullOrEmpty(outPath)) {
+                        var dir = Path.GetDirectoryName(outPath);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        File.WriteAllBytes(outPath, bytes);
+                    }
+                } catch {}
+                var b64 = Convert.ToBase64String(bytes);
+                return new Dictionary<string, object>{
+                    {"ok", true}, {"width", w}, {"height", ht}, {"path", outPath},
+                    {"screenshot", "data:image/png;base64," + b64}
+                };
+            }
         }
-        return new Dictionary<string, object>{{"ok", true}, {"width", w}, {"height", ht}, {"path", outPath}};
     }
 
     static IntPtr ResolveTarget(IntPtr root, int winX, int winY, out int localX, out int localY) {

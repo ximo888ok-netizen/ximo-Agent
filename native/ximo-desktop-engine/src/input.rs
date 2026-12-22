@@ -311,7 +311,7 @@ pub fn drive_type_text(text: &str) -> Result<&'static str, String> {
             ])?;
         } else {
             let mut buf = [0u16; 2];
-            for &unit in ch.encode_utf16(&mut buf) {
+            for unit in ch.encode_utf16(&mut buf).iter().copied() {
                 send_inputs(&[
                     key_input(0, unit, KEYEVENTF_UNICODE),
                     key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
@@ -388,8 +388,8 @@ fn clipboard_paste(text: &str) -> Result<(), String> {
         key_input(0x56, 0, KEYEVENTF_KEYUP),
         key_input(0x11, 0, KEYEVENTF_KEYUP),
     ]);
-    // Give target app a short moment to read clipboard before restoring user's original clipboard
-    std::thread::sleep(Duration::from_millis(45));
+    // Give target app (Electron/WeChat/WPS) enough time to consume WM_PASTE before restoring user's clipboard
+    std::thread::sleep(Duration::from_millis(120));
     if let Some(prev) = backup {
         let _ = write_clipboard_unicode(&prev);
     }
@@ -532,7 +532,7 @@ pub fn iso_key(hwnd_val: isize, vk: u16, ctrl: bool, shift: bool, alt: bool) -> 
 pub fn parse_vk(key: &str) -> Option<u16> {
     let k = key.trim().to_ascii_lowercase();
     let named = match k.as_str() {
-        "backspace" | "delete" => 0x08,
+        "backspace" => 0x08,
         "tab" => 0x09,
         "enter" | "return" => 0x0D,
         "shift" => 0x10,
@@ -548,7 +548,7 @@ pub fn parse_vk(key: &str) -> Option<u16> {
         "up" | "arrowup" => 0x26,
         "right" | "arrowright" => 0x27,
         "down" | "arrowdown" => 0x28,
-        "del" | "forwarddelete" => 0x2E,
+        "del" | "delete" | "forwarddelete" => 0x2E,
         "win" | "meta" | "cmd" | "super" => 0x5B,
         "+" | "=" | "equal" => 0xBB,
         "-" | "minus" => 0xBD,

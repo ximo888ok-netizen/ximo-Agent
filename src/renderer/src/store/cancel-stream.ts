@@ -15,6 +15,8 @@ export async function cancelStream(get: () => StoreState, set: SetState): Promis
     : state.streamingConversationId
   if (!convId) return
 
+  const cancelledAssistantId = state.activeStreams[convId]?.assistantId
+
   await window.api.chat.cancel(convId)
 
   // 仅在当前正查看这个会话时立即解锁前台发送按钮，runStream 的 done/finally 会完成最终持久化
@@ -25,7 +27,8 @@ export async function cancelStream(get: () => StoreState, set: SetState): Promis
   setTimeout(() => {
     const latest = get()
     const snap = latest.activeStreams[convId]
-    if (!snap) return // runStream 已完成持久化并移除了本会话的活跃流
+    // 严格校验 assistantId：防止用户取消后迅速重新发送，10s 旧定时器误杀新发起的活跃流！
+    if (!snap || (cancelledAssistantId && snap.assistantId !== cancelledAssistantId)) return
     const assistantId = snap.assistantId
     if (snap.content || snap.reasoning || snap.toolCalls.length > 0) {
       const persistSegments = computePersistSegments(snap.segments)
@@ -66,9 +69,6 @@ export async function cancelStream(get: () => StoreState, set: SetState): Promis
         }),
       )
       void latest._persist()
-    }
-    if (latest.currentConversationId === convId) {
-      latest.markTodosComplete()
     }
   }, 10_000)
 }

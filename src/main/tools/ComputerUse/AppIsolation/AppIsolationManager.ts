@@ -287,6 +287,8 @@ export class AppIsolationManager {
     const session = this.resolveSession(target)
     if (!session) return { ok: false, error: '当前没有已接管的隔离软件，请先调用 isolated_attach' }
 
+    // 提前创建目录，避免降级单次 PowerShell 路径写 PNG 时触发「GDI+ 中发生一般性错误」
+    try { mkdirSync(this.shotsDir, { recursive: true }) } catch { /* ignore */ }
     const outPath = join(this.shotsDir, `iso-${session.hwnd}-${Date.now()}.png`)
     const res = (await this.run('capture', { XH_HWND: session.hwnd, XH_OUT: outPath }, 15_000)) as Record<string, unknown> | null
     if (!res?.ok) {

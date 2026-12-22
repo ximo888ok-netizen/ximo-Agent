@@ -99,6 +99,48 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
 
   // 持久化守卫 — done/catch 分支已持久化时，finally 不再二次覆盖（消除竞态）
   let persistedRef = false
+  // 仅当任务无报错且未被取消正常结束时才允许将待办面板标记完成（避免中途崩溃/取消把未完待办错标绿勾）
+  let completedCleanly = false
+  // 持续模式长程运行安全网：每 60 秒或每 8 条工具结果静默向磁盘写一次阶段快照，防进程崩溃/断电丢失数小时进度
+  let lastDiskCheckpointAt = Date.now()
+  let toolResultsSinceCheckpoint = 0
+
+  const flushPeriodicCheckpoint = (force = false): void => {
+    if (!isPersistent || !assistantId) return
+    const now = Date.now()
+    if (!force && now - lastDiskCheckpointAt < 60_000 && toolResultsSinceCheckpoint < 8) return
+    lastDiskCheckpointAt = now
+    toolResultsSinceCheckpoint = 0
+    const snapContent = stripInternalMarkers(flatContent(segments))
+    const snapReasoning = flatReasoning(segments)
+    const snapSegments = sanitizePersistSegments(computePersistSegments(segments))
+    const hasTools = collectedToolCalls.length > 0 || collectedToolResults.length > 0
+    if (!snapContent && !snapReasoning && !hasTools) return
+    set((s) => ({
+      conversations: s.conversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: snapContent,
+                      reasoningContent: snapReasoning || undefined,
+                      segments: snapSegments,
+                      toolCalls: hasTools ? [...collectedToolCalls] : undefined,
+                      toolResults: hasTools ? [...collectedToolResults] : undefined,
+                      timestamp: now,
+                    }
+                  : m
+              ),
+              updatedAt: now,
+            }
+          : c
+      ),
+    }))
+    void get()._persist()
+  }
 
   const batcher = new StreamingBatcher(
     (segCopy) => set((s) => patchActiveStream(s, conversationId, {
@@ -253,6 +295,8 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           }
         }
         batcher.schedule()
+        toolResultsSinceCheckpoint += 1
+        flushPeriodicCheckpoint()
       }
 
       if (chunk.supervision) {
@@ -339,7 +383,21 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
             }, hasTokenData ? buildTokenPatch() : null, chunk.error, currentContextTokens || undefined, targetAssistantId)
             persistedRef = true
           } else {
-            set((s) => removeActiveStream(s, conversationId, s.currentConversationId === conversationId ? { error: chunk.error } : undefined))
+            // 首包即报错时也要把 lastError 持久化到该会话并清掉空占位消息（后台会话切回时才不会静默丢错！）
+            set((s) => removeActiveStream(s, conversationId, {
+              ...(s.currentConversationId === conversationId ? { error: chunk.error } : {}),
+              conversations: s.conversations.map((c) =>
+                c.id === conversationId
+                  ? {
+                      ...c,
+                      messages: targetAssistantId ? c.messages.filter((m) => m.id !== targetAssistantId) : c.messages,
+                      lastError: chunk.error,
+                      updatedAt: Date.now(),
+                    }
+                  : c
+              ),
+            }))
+            void get()._persist()
             persistedRef = true
           }
           return
@@ -353,6 +411,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
         }, buildTokenPatch(), undefined, currentContextTokens || undefined, targetAssistantId)
+        completedCleanly = true
         persistedRef = true
       }
     })
@@ -374,7 +433,20 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         toolResults: collectedToolResults.length > 0 ? collectedToolResults : undefined,
       }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated } : null, `发送失败：${msg}`, currentContextTokens || undefined, targetAssistantId)
     } else {
-      set((s) => removeActiveStream(s, conversationId, s.currentConversationId === conversationId ? { error: `发送失败：${msg}` } : undefined))
+      set((s) => removeActiveStream(s, conversationId, {
+        ...(s.currentConversationId === conversationId ? { error: `发送失败：${msg}` } : {}),
+        conversations: s.conversations.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                messages: targetAssistantId ? c.messages.filter((m) => m.id !== targetAssistantId) : c.messages,
+                lastError: `发送失败：${msg}`,
+                updatedAt: Date.now(),
+              }
+            : c
+        ),
+      }))
+      void get()._persist()
     }
     persistedRef = true
   } finally {
@@ -408,7 +480,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         set((s) => removeActiveStream(s, conversationId))
       }
     }
-    if (get().currentConversationId === conversationId) {
+    if (completedCleanly && get().currentConversationId === conversationId) {
       get().markTodosComplete()
     }
   }

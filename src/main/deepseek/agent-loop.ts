@@ -3,7 +3,14 @@ import { getCheckpointStore } from '@main/CheckpointStore'
 import { callDeepSeekStream, isTransientRetryableError, sleepWithAbort, type EphemeralVisualFrame } from './api'
 import { agentConfig } from './context'
 import type { StreamHandlers } from './types'
-import { ContextManager, compactWithSummary } from '@shared/cache'
+import type { ProviderCapabilities } from './provider'
+import {
+  ContextManager,
+  compactWithSummary,
+  emergencyCompactMessages,
+  estimateMessagesTokens,
+  estimateTokens
+} from '@shared/cache'
 import type { MutableMessage } from '@shared/cache'
 import { captureShape, compareShape } from '@main/cache/prefix-shape'
 import type { PrefixShape } from '@shared/cache/types'
@@ -20,6 +27,36 @@ import {
   PersistentSessionTracker,
 } from './persistent-loop'
 import { runProjectStopHooks } from './persistent-stop-hook'
+
+// ---------- 上下文超限识别与预检预算 ----------
+
+/** 识别上游返回的 400 上下文超限错误（如 `prompt is too long: 2927563 tokens > 1048576 maximum`） */
+export function parsePromptTooLongError(error?: string): { isOverflow: boolean; maxTokens?: number } {
+  if (!error) return { isOverflow: false }
+  const isOverflow =
+    /prompt is too long|context_length_exceeded|maximum context length|too many tokens|input.*too long|exceeds.*context|tokens\s*>\s*\d+/i.test(
+      error
+    )
+  if (!isOverflow) return { isOverflow: false }
+  const maxMatch =
+    error.match(/>\s*(\d{4,9})\s*(?:maximum|max|limit|tokens)?/i) ??
+    error.match(/maximum(?:\s+context\s+length)?(?:\s+is)?\s*[:=]?\s*(\d{4,9})/i)
+  const maxTokens = maxMatch ? Number(maxMatch[1]) : undefined
+  return {
+    isOverflow: true,
+    maxTokens: maxTokens && Number.isFinite(maxTokens) && maxTokens >= 4096 ? maxTokens : undefined,
+  }
+}
+
+/** 估算 tools schema 占用的 token 预算 */
+function estimateToolsTokens(tools?: ToolDefinition[]): number {
+  if (!tools || tools.length === 0) return 0
+  try {
+    return estimateTokens(JSON.stringify(tools))
+  } catch {
+    return tools.length * 250
+  }
+}
 
 // ---------- Agent Loop：工具调用循环 ----------
 
@@ -40,7 +77,8 @@ export async function agentLoop(
   request: ChatRequest,
   handlers: StreamHandlers,
   context?: ToolContext,
-  sessionId?: string
+  sessionId?: string,
+  sessionOverrides?: { contextWindow?: number; capabilities?: ProviderCapabilities }
 ): Promise<void> {
   const { onChunk, signal } = handlers
 
@@ -50,10 +88,11 @@ export async function agentLoop(
     return
   }
 
-  // 按本会话独立冻结一份 agentConfig 快照，防止多会话并发运行时后发请求互相覆盖全局 contextWindow/capabilities
+  // 按本会话独立冻结一份 agentConfig 快照（优先采用调用方显式传入的 sessionOverrides，彻底根治多会话并发覆盖全局 contextWindow/capabilities）
   const loopCfg = {
     ...agentConfig,
-    capabilities: { ...agentConfig.capabilities },
+    ...(sessionOverrides?.contextWindow !== undefined ? { contextWindow: sessionOverrides.contextWindow } : {}),
+    capabilities: { ...(sessionOverrides?.capabilities ?? agentConfig.capabilities) },
   }
 
   // Checkpoint: 开启新轮次（记录用户消息的检查点）
@@ -89,7 +128,7 @@ export async function agentLoop(
   // planningEnabled 由 settings 注入（chat-handler → request 无此字段，从 agentConfig 读取）
   const lastUserMsg = messages.filter(m => m.role === 'user').pop()
   const userMsgLen = lastUserMsg?.content?.length ?? 0
-  if (agentConfig.planningEnabled && tools && tools.length > 5 && userMsgLen > 30 && !signal?.aborted) {
+  if (loopCfg.planningEnabled && tools && tools.length > 5 && userMsgLen > 30 && !signal?.aborted) {
     const filtered = await runPlanningPhase(apiKey, baseUrl, request, messages, tools, handlers)
     if (filtered && filtered.length > 0) {
       tools = filtered
@@ -147,12 +186,12 @@ export async function agentLoop(
   const roundsPerSegment = isPersistent
     ? PERSISTENT_ROUNDS_PER_SEGMENT
     : request.longTask
-      ? agentConfig.longTaskRoundsPerSegment
-      : agentConfig.maxToolRounds
+      ? loopCfg.longTaskRoundsPerSegment
+      : loopCfg.maxToolRounds
   const maxContinuations = isPersistent
     ? PERSISTENT_MAX_CONTINUATIONS
     : request.longTask
-      ? agentConfig.longTaskMaxContinuations
+      ? loopCfg.longTaskMaxContinuations
       : 0
 
   let round = 0
@@ -160,10 +199,47 @@ export async function agentLoop(
   // 持续模式轮次级瞬态自愈与 length 无缝续写保护计数
   const MAX_PERSISTENT_ROUND_RETRIES = 4
   const PERSISTENT_RETRY_DELAYS_MS = [3_000, 8_000, 15_000, 30_000]
-  const MAX_CONSECUTIVE_LENGTH_CONTINUATIONS = 5
+  const MAX_CONSECUTIVE_LENGTH_CONTINUATIONS = 10
+  const MAX_CONTEXT_OVERFLOW_RETRIES = 2
   let roundRetryCount = 0
   let consecutiveLengthHits = 0
   let emptyToolCallRetries = 0
+  let contextOverflowRetries = 0
+
+  /** 发送请求前的上下文预算预检：防止超长多轮历史直接首包撞 400 prompt is too long */
+  const runPreflightBudgetGuard = async (activeTools?: ToolDefinition[]): Promise<void> => {
+    const effectiveWindow = contextWindow > 0 ? contextWindow : 128_000
+    const toolsOverhead = estimateToolsTokens(activeTools)
+    const estimated = estimateMessagesTokens(messages) + toolsOverhead
+    const preflightTrigger = Math.floor(effectiveWindow * 0.80)
+    if (estimated <= preflightTrigger) return
+
+    onChunk({ toolStatus: 'thinking', toolName: 'context' })
+    if (persistentTracker) {
+      onChunk({
+        persistentState: persistentTracker.toUiState('recovering', round, '上下文接近上限 · 自动压缩中'),
+      })
+    }
+
+    // 优先尝试 LLM 结构化摘要（renderTranscript 已限流 100k 字符，不会自身 400）
+    const summaryRes = await compactWithSummary(
+      apiKey, baseUrl, request.model,
+      messages, effectiveWindow, loopCfg.recentKeep, signal
+    ).catch(() => ({ tier: 'none' as const, snippedResults: 0, prunedResults: 0, savedChars: 0, stuckPaused: false }))
+    if (summaryRes.tier !== 'none') {
+      ctxManager.rewriteVersion++
+    }
+
+    // 若仍高于安全水位（例如单轮巨型历史导致 tail 过长），执行确定性紧急压缩确保 100% 落入安全区
+    const afterSummary = estimateMessagesTokens(messages) + toolsOverhead
+    if (afterSummary > Math.floor(effectiveWindow * 0.72)) {
+      const targetBudget = Math.max(8_192, Math.floor(effectiveWindow * 0.60) - toolsOverhead)
+      const emerg = emergencyCompactMessages(messages, targetBudget, loopCfg.recentKeep)
+      if (emerg.tier !== 'none') {
+        ctxManager.rewriteVersion++
+      }
+    }
+  }
 
   // 外层循环：续跑批次控制（普通模式 maxContinuations=0，只执行一次）
   continuationLoop: while (true) {
@@ -174,6 +250,9 @@ export async function agentLoop(
       }
 
       round++
+
+      // Pre-flight 预算守卫 — 在真正调用 API 之前拦截潜在超限（特别是多轮长程任务续发时）
+      await runPreflightBudgetGuard(tools)
 
       // D2 捕获前缀形状 — 拼接全部前置 system 消息，覆盖 envBlocks 与持续模式协议
       const systemPrompt = messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
@@ -186,7 +265,7 @@ export async function agentLoop(
       const adaptive = decideRoundReasoningEffort({
         baseEffort: request.reasoningEffort,
         thinkingMode: request.thinkingMode,
-        adaptiveEnabled: agentConfig.adaptiveReasoning,
+        adaptiveEnabled: loopCfg.adaptiveReasoning,
         taskText: originalTask,
         round,
         hasVisualFrame: Boolean(frameForRound),
@@ -228,25 +307,31 @@ export async function agentLoop(
         const compactStats = ctxManager.maybeCompact({
           messages,
           config: {
-            maxToolResultChars: agentConfig.maxToolResultChars,
-            maxContextChars: agentConfig.maxContextChars,
-            recentKeep: agentConfig.recentKeep,
-            snippedKeep: agentConfig.snippedKeep,
-            prunedKeep: agentConfig.prunedKeep
+            maxToolResultChars: loopCfg.maxToolResultChars,
+            maxContextChars: loopCfg.maxContextChars,
+            recentKeep: loopCfg.recentKeep,
+            snippedKeep: loopCfg.snippedKeep,
+            prunedKeep: loopCfg.prunedKeep
           },
           promptTokens: result.usage.promptTokens,
           contextWindow,
-          compactionRatio: agentConfig.compactionRatio
+          compactionRatio: loopCfg.compactionRatio
         })
         if (compactStats.tier === 'soft') {
           onChunk({ toolStatus: 'thinking', toolName: 'context' })
         }
         // compact/force 阶段 — 调用 LLM 生成摘要替换旧消息
         if (compactStats.tier === 'compact' || compactStats.tier === 'force') {
-          await compactWithSummary(
+          const summaryStats = await compactWithSummary(
             apiKey, baseUrl, request.model,
-            messages, contextWindow, agentConfig.recentKeep, signal
+            messages, contextWindow, loopCfg.recentKeep, signal
           )
+          // 若单轮巨型历史导致 compactWithSummary 折不动（tier='none'）且已到 force 阈值，立即触发确定性紧急压缩兜底
+          if (summaryStats.tier === 'none' && compactStats.tier === 'force') {
+            const targetBudget = Math.max(8_192, Math.floor(contextWindow * 0.60) - estimateToolsTokens(tools))
+            emergencyCompactMessages(messages, targetBudget, loopCfg.recentKeep)
+            ctxManager.rewriteVersion++
+          }
         }
       }
 
@@ -257,8 +342,40 @@ export async function agentLoop(
         return
       }
 
-      // 错误处理 — 持续模式下遇到瞬态断流/限流/5xx/超时，执行轮次级指数退避自愈，绝不因单次抖动杀死 20 分钟长任务！
+      // 错误处理 — ① 上下文超限 400（所有模式通用）即时紧急压缩并重试；② 持续模式瞬态抖动指数退避自愈
       if (result.finishReason === 'error') {
+        const overflow = parsePromptTooLongError(result.error)
+        if (overflow.isOverflow && !signal?.aborted && contextOverflowRetries < MAX_CONTEXT_OVERFLOW_RETRIES) {
+          contextOverflowRetries += 1
+          const toolsOverhead = estimateToolsTokens(tools)
+          const effectiveLimit = overflow.maxTokens ?? (contextWindow > 0 ? contextWindow : 128_000)
+          const targetRatio = contextOverflowRetries === 1 ? 0.55 : 0.35
+          const targetBudget = Math.max(8_192, Math.floor(effectiveLimit * targetRatio) - toolsOverhead)
+          emergencyCompactMessages(
+            messages,
+            targetBudget,
+            Math.max(2, Math.floor(loopCfg.recentKeep / 2))
+          )
+          ctxManager.rewriteVersion++
+          ctxManager.compactStuck = false
+          ctxManager.consecutiveCompacts = 0
+          onChunk({
+            toolStatus: 'thinking',
+            toolName: 'context',
+            ...(persistentTracker
+              ? {
+                  persistentState: persistentTracker.toUiState(
+                    'recovering',
+                    round,
+                    `上下文超限 · 紧急压缩恢复 (${contextOverflowRetries}/${MAX_CONTEXT_OVERFLOW_RETRIES})`,
+                  ),
+                }
+              : {}),
+          })
+          round = Math.max(0, round - 1)
+          continue
+        }
+
         if (
           persistentTracker &&
           !signal?.aborted &&
@@ -293,8 +410,9 @@ export async function agentLoop(
         return
       }
 
-      // 本轮 API 正常返回 → 清零连续瞬态重试计数
+      // 本轮 API 正常返回 → 清零连续瞬态重试与上下文超限重试计数
       roundRetryCount = 0
+      contextOverflowRetries = 0
 
       // 输出长度截断（finishReason === 'length'）：持续模式下自动无缝续写，绝不静默中断！
       if (result.finishReason === 'length') {
@@ -388,6 +506,7 @@ export async function agentLoop(
 
       // LLM 请求调用工具 — 委托给 tool-execution 模块（支持冲突安全并行调度 + 长程 Computer Use 保护）
       if (result.finishReason === 'tool_calls' && result.toolCalls.length > 0) {
+        emptyToolCallRetries = 0
         const outcome = await executeToolCalls({
           result, messages, tools, request, handlers, context, sessionId,
           round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard
@@ -479,22 +598,38 @@ export async function agentLoop(
     break continuationLoop
   }
 
-  // 达到最大轮次（或续跑安全阀上限），强制再请求一次让 LLM 总结（不传 tools，防止再次触发工具调用）
+  // 达到最大轮次（或续跑安全阀上限），强制再请求一次让 LLM 总结（不传 tools，防止再次触发工具调用；含瞬态自愈重试）
   onChunk({ toolStatus: 'thinking' })
   messages.push({
     role: 'user',
     content: '你已经完成了所有工具调用。请基于已有信息直接给出最终回答，不要再调用任何工具。'
   })
-  const finalResult = await callDeepSeekStream(
+  await runPreflightBudgetGuard(undefined)
+  let finalResult = await callDeepSeekStream(
     apiKey, baseUrl, request.model, messages, undefined,
     request.thinkingMode, request.reasoningEffort, request.temperature, request.maxTokens, handlers,
-    agentConfig.capabilities
+    loopCfg.capabilities, undefined, persistentIdleOptions
   )
+  if (finalResult.finishReason === 'error' && isTransientRetryableError(finalResult.error) && !signal?.aborted) {
+    const alive = await sleepWithAbort(3_000, signal)
+    if (alive && !signal?.aborted) {
+      finalResult = await callDeepSeekStream(
+        apiKey, baseUrl, request.model, messages, undefined,
+        request.thinkingMode, request.reasoningEffort, request.temperature, request.maxTokens, handlers,
+        loopCfg.capabilities, undefined, persistentIdleOptions
+      )
+    }
+  }
   if (finalResult.finishReason === 'cancelled') {
     onChunk({ done: true, error: '用户已取消任务' })
   } else if (finalResult.finishReason === 'error') {
     onChunk({ done: true, error: finalResult.error })
   } else {
+    if (persistentTracker) {
+      onChunk({
+        persistentState: persistentTracker.toUiState('resting', round, '已达最大续跑上限 · 总结完成', 'budget_reached'),
+      })
+    }
     onChunk({ done: true })
     // 跨会话知识沉淀 — 后台提取
     if (round >= 3) {
