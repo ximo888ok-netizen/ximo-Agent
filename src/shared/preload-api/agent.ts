@@ -11,7 +11,9 @@ import type {
   AgentExecutionTarget,
   AgentInstance,
   AgentMode,
+  AgentRolePreset,
   AgentTeamRun,
+  AgentTeamStrategy,
   PendingInstanceApproval,
 } from '@shared/agent-definition'
 
@@ -50,8 +52,19 @@ export const agentApi = {
       workspacePath?: string
       executionTarget?: AgentExecutionTarget
       computerUseMode?: AgentComputerUseMode
+      rolePreset?: AgentRolePreset
+      roleName?: string
+      customSystemPrompt?: string
+      model?: string
+      useWorktree?: boolean
     }): Promise<{ success: boolean; instance?: AgentInstance; message?: string }> =>
       ipcRenderer.invoke('agent-system:instances:start', draft),
+    steerInstance: (instanceId: string, message: string): Promise<{ success: boolean; message: string }> =>
+      ipcRenderer.invoke('agent-system:instances:steer', instanceId, message),
+    resumeInstance: (instanceId: string, followUp: string): Promise<{ success: boolean; instance?: AgentInstance; message?: string }> =>
+      ipcRenderer.invoke('agent-system:instances:resume', instanceId, followUp),
+    discoverA2a: (baseUrl: string): Promise<{ ok: boolean; card?: Record<string, unknown>; error?: string }> =>
+      ipcRenderer.invoke('agent-system:a2a:discover', baseUrl),
     stopInstance: (id: string): Promise<{ success: boolean }> =>
       ipcRenderer.invoke('agent-system:instances:stop', id),
     approveInstance: (instanceId: string, reqId: string, allow: boolean): Promise<{ success: boolean }> =>
@@ -62,12 +75,55 @@ export const agentApi = {
       ipcRenderer.invoke('agent-system:webhook:rotate'),
     startTeamRun: (draft: {
       title: string
-      strategy: 'pipeline' | 'parallel'
-      steps: Array<{ agentId: string; task: string; outputKey?: string }>
+      strategy: AgentTeamStrategy
+      workspacePath?: string
+      steps: Array<{
+        id?: string
+        agentId?: string
+        task: string
+        outputKey?: string
+        dependsOn?: string[]
+        rolePreset?: AgentRolePreset
+        workspacePath?: string
+        model?: string
+        a2aEndpoint?: string
+        a2aToken?: string
+      }>
     }): Promise<{ success: boolean; run?: AgentTeamRun; message?: string }> =>
       ipcRenderer.invoke('agent-system:team:start', draft),
     listTeamRuns: (): Promise<{ success: boolean; runs: AgentTeamRun[] }> =>
       ipcRenderer.invoke('agent-system:team:list'),
+    listWideSwarms: (): Promise<{
+      success: boolean
+      runs: Array<{
+        id: string
+        title: string
+        model: string
+        concurrency: number
+        status: 'running' | 'completed' | 'error' | 'stopped'
+        startedAt: number
+        finishedAt?: number
+        totalTokens: number
+        summaryMarkdown?: string
+        items: Array<{
+          index: number
+          label: string
+          status: 'queued' | 'running' | 'completed' | 'error'
+          tokens?: number
+          output?: string
+          error?: string
+        }>
+      }>
+    }> => ipcRenderer.invoke('agent-system:wide:list'),
+    retryWideSwarm: (runId: string): Promise<{ success: boolean; retried: number; message?: string }> =>
+      ipcRenderer.invoke('agent-system:wide:retry', runId),
+    stopWideSwarm: (runId: string): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('agent-system:wide:stop', runId),
+    onWideSwarmUpdated: (callback: () => void): (() => void) => {
+      const handler = (): void => callback()
+      ipcRenderer.on('wide-swarm:updated', handler)
+      return () => ipcRenderer.removeListener('wide-swarm:updated', handler)
+    },
     resolveWorktree: (instanceId: string, action: 'merge' | 'discard'): Promise<{ ok: boolean; message: string }> =>
       ipcRenderer.invoke('agent-system:worktree:resolve', instanceId, action),
     testImBridge: (cfg: { enabled: boolean; platform: 'feishu' | 'dingtalk' | 'wecom'; webhookUrl: string; secret?: string }): Promise<{ ok: boolean; error?: string }> =>

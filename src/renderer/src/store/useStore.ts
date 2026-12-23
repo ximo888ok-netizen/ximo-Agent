@@ -17,6 +17,9 @@ import { projectStreamView } from './stream-persist'
 // StoreState 统一由 ./types 定义，此处 re-export 保持向后兼容
 export type { StoreState, AgentTodo, CanvasItem, StreamingToolCall, ComponentMeta, ChatMessage } from './types'
 
+// 串行化设置保存队列 — 防止两个相邻的 updateSettings 并发覆盖彼此的改动
+let settingsSaveQueue: Promise<void> = Promise.resolve()
+
 export const useStore = create<StoreState>()((...args) => {
   const [set, get] = args
   return {
@@ -110,11 +113,24 @@ export const useStore = create<StoreState>()((...args) => {
   },
 
   updateSettings: async (partial) => {
-    const current = get().settings
-    if (!current) return
-    const updated = { ...current, ...partial }
-    await window.api.settings.save(updated)
-    set({ settings: updated })
+    if (!get().settings) return false
+    set((s) => (s.settings ? { settings: { ...s.settings, ...partial } } : {}))
+    const toPersist = get().settings
+    if (!toPersist) return false
+    const run = settingsSaveQueue.then(async () => {
+      const ok = await window.api.settings.save(toPersist)
+      if (!ok) {
+        set({ error: '保存设置失败，请检查磁盘权限或重试。' })
+      }
+      return ok
+    })
+    settingsSaveQueue = run.then(() => undefined, () => undefined)
+    try {
+      return await run
+    } catch {
+      set({ error: '保存设置失败，请检查磁盘权限或重试。' })
+      return false
+    }
   },
 
   setShowSettings: (show) => set({ showSettings: show }),

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Type, Sun, Moon, Sparkles, Zap, Clock, Layers, Upload } from 'lucide-react'
 import type { AppSettings } from '@shared/types'
 import {
@@ -25,14 +25,22 @@ export function StartupAnimationSection({
     return []
   })
   const [fontsLoading, setFontsLoading] = useState(false)
+  // 失败/空列表单次守卫：避免 fonts.list() 返回 [] 时 effect 无限重试阻塞主进程
+  const fontsAttemptedRef = useRef(systemFonts.length > 0)
 
   useEffect(() => {
-    if (!(local.startupAnimationEnabled ?? true) || systemFonts.length > 0 || fontsLoading) return
+    if (!(local.startupAnimationEnabled ?? true) || systemFonts.length > 0 || fontsAttemptedRef.current) return
+    fontsAttemptedRef.current = true
     setFontsLoading(true)
     window.api.fonts.list().then(fonts => {
-      setCachedFonts(fonts); writeFontCache(fonts); setSystemFonts(fonts); setFontsLoading(false)
+      if (Array.isArray(fonts) && fonts.length > 0) {
+        setCachedFonts(fonts)
+        writeFontCache(fonts)
+        setSystemFonts(fonts)
+      }
+      setFontsLoading(false)
     }).catch(() => setFontsLoading(false))
-  }, [local.startupAnimationEnabled, systemFonts.length, fontsLoading])
+  }, [local.startupAnimationEnabled, systemFonts.length])
 
   return (
     <CollapsibleSection icon={<Sparkles size={16} />} title="开屏动画" desc="启动动画文字、转场样式与配色">

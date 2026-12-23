@@ -20,14 +20,14 @@ function makeProvider(patch: Partial<ProviderConfig> = {}): ProviderConfig {
 
 describe('deepseek/provider — resolveActiveProvider', () => {
   describe('内置 DeepSeek 服务商', () => {
-    it('复用顶层 apiKey/baseUrl 字段，1M 上下文，能力全开', () => {
+    it('复用顶层 apiKey/baseUrl 字段，1,048,576 上下文，能力全开', () => {
       const settings = makeSettings({ baseUrl: 'https://api.deepseek.com/v1' })
       const p = resolveActiveProvider(settings, DEEPSEEK_PROVIDER_ID)
 
       expect(p.id).toBe(DEEPSEEK_PROVIDER_ID)
       expect(p.apiKey).toBe('sk-test')
       expect(p.baseUrl).toBe('https://api.deepseek.com/v1')
-      expect(p.contextWindow).toBe(1_000_000)
+      expect(p.contextWindow).toBe(1_048_576)
       expect(p.isDeepSeek).toBe(true)
       expect(p.capabilities).toEqual({ sendReasoningParams: true, sendStreamUsage: true })
     })

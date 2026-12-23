@@ -244,36 +244,33 @@ export function useAppEffects(loaded: boolean): void {
   }, [loaded])
 }
 
-/** 危险操作确认弹窗逻辑 */
+/** 危险操作确认弹窗逻辑（FIFO 队列 + requestId，支持多会话并发弹确认不串台） */
 export function useConfirmDialog() {
-  const [confirmState, setConfirmState] = useState<{ toolName: string; message: string } | null>(null)
+  const [queue, setQueue] = useState<Array<{ requestId?: string; toolName: string; message: string }>>([])
+  const confirmState = queue[0] ?? null
 
   useEffect(() => {
-    /*
-     * 这里刻意**不再**读 sessionStorage['ximo-yolo']。
-     *
-     * 那个「本次会话不再提示」的勾选会把后续**所有**确认静默批准，
-     * 于是和输入框的自动化等级形成了第二套真相 —— 后果是用户在下来里选「手动审批」，
-     * 确认弹窗照样不弹（选项看着生效、实际不生效）。
-     *
-     * 现在「不再提示」直接切换自动化等级（见 ConfirmDialog 的 onRemember），
-     * 全应用只剩等级这一个判据。
-     */
     const cleanup = window.api.confirm.onRequest((data) => {
-      setConfirmState(data)
+      setQueue((prev) => [...prev, data])
     })
     return cleanup
   }, [])
 
   const handleConfirm = useCallback((): void => {
-    window.api.confirm.respond(true)
-    setConfirmState(null)
+    setQueue((prev) => {
+      const current = prev[0]
+      if (current) window.api.confirm.respond(true, current.requestId)
+      return prev.slice(1)
+    })
   }, [])
 
   const handleCancel = useCallback((): void => {
-    window.api.confirm.respond(false)
-    setConfirmState(null)
+    setQueue((prev) => {
+      const current = prev[0]
+      if (current) window.api.confirm.respond(false, current.requestId)
+      return prev.slice(1)
+    })
   }, [])
 
-  return { confirmState, handleConfirm, handleCancel }
+  return { confirmState, pendingCount: queue.length, handleConfirm, handleCancel }
 }

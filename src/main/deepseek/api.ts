@@ -3,10 +3,10 @@ import { errorResult } from './context'
 import type { StreamHandlers, SingleCallResult } from './types'
 import type { ProviderCapabilities } from './provider'
 import { callDeepSeekStreamOnce, type StreamIdleOptions } from './api-stream-once'
-import type { EphemeralVisualFrame } from './api-request-builder'
+import type { EphemeralVisualFrame, RequestProtocolOptions } from './api-request-builder'
 
 // re-export — 保持 index.ts 和 sub-agent.ts 的导入路径不变
-export { toApiEffort, type EphemeralVisualFrame } from './api-request-builder'
+export { toApiEffort, type EphemeralVisualFrame, type RequestProtocolOptions } from './api-request-builder'
 export { type StreamIdleOptions } from './api-stream-once'
 export { testConnection } from './api-test'
 
@@ -46,7 +46,7 @@ export async function callDeepSeekStream(
   apiKey: string,
   baseUrl: string,
   model: string,
-  messages: { role: string; content: string; tool_calls?: unknown; tool_call_id?: string; reasoning_content?: string }[],
+  messages: { role: string; content: string; tool_calls?: unknown; tool_call_id?: string; reasoning_content?: string; server_tool_calls?: unknown }[],
   tools: ToolDefinition[] | undefined,
   thinkingMode: boolean,
   reasoningEffort: ReasoningEffort,
@@ -55,14 +55,15 @@ export async function callDeepSeekStream(
   handlers: StreamHandlers,
   caps?: ProviderCapabilities,
   ephemeralFrame?: EphemeralVisualFrame,
-  idleOptions?: StreamIdleOptions
+  idleOptions?: StreamIdleOptions,
+  protocol?: RequestProtocolOptions
 ): Promise<SingleCallResult> {
   const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl)
   if (!apiKey && !isLocalEndpoint) {
     return errorResult('未配置 API Key。')
   }
 
-  // 若自定义中转端点不支持原生多模态 image_url / stream_options / enable_thinking 而返回 400/422，自动降级重试一次
+  // 若自定义中转端点不支持原生多模态 image_url / stream_options / thinking 而返回 400/422，自动降级重试一次
   let activeFrame = ephemeralFrame
   let fellBackFromMultimodal = false
   let activeCaps: ProviderCapabilities | undefined = caps ? { ...caps } : undefined
@@ -73,7 +74,7 @@ export async function callDeepSeekStream(
     const result = await callDeepSeekStreamOnce(
       apiKey, baseUrl, model, messages, tools,
       thinkingMode, reasoningEffort, temperature, maxTokens,
-      handlers, emittedRef, activeCaps, activeFrame, idleOptions
+      handlers, emittedRef, activeCaps, activeFrame, idleOptions, protocol
     )
 
     // 用户取消 — 不重试，直接返回
@@ -89,13 +90,13 @@ export async function callDeepSeekStream(
       continue
     }
 
-    // 第三方中转站不支持 DeepSeek 专属参数（enable_thinking/reasoning_effort/stream_options）返回 400/422 → 剥离后自动重试一次
+    // 第三方中转站不支持 DeepSeek 专属参数（thinking / reasoning_effort / stream_options）返回 400/422 → 剥离后自动重试一次
     if (
       !fellBackFromParams &&
       !emittedRef.value &&
       result.error &&
       (/\((400|422)\)/.test(result.error)) &&
-      /(stream_options|include_usage|enable_thinking|reasoning_effort|unknown|extra_forbidden|unrecognized|not supported)/i.test(result.error)
+      /(stream_options|include_usage|enable_thinking|thinking|reasoning_effort|unknown|extra_forbidden|unrecognized|not supported)/i.test(result.error)
     ) {
       const lower = result.error.toLowerCase()
       activeCaps = {
@@ -188,18 +189,31 @@ export async function streamChat(
     return
   }
 
+  const idleOptions = request.persistentMode || request.reasoningEffort === 'max' || request.reasoningEffort === 'ultra'
+    ? { firstTokenMs: 240_000, streamIdleMs: 150_000 }
+    : undefined
   const result = await callDeepSeekStream(
     apiKey,
     baseUrl,
     request.model,
-    request.messages.map((m) => ({ role: m.role, content: m.content })),
+    request.messages.map((m) => ({ role: m.role, content: m.content, ...(m.reasoning_content !== undefined ? { reasoning_content: m.reasoning_content } : {}), ...(m.server_tool_calls !== undefined ? { server_tool_calls: m.server_tool_calls } : {}) })),
     undefined, // 无工具
     request.thinkingMode,
     request.reasoningEffort,
     request.temperature,
     request.maxTokens,
     { onChunk, signal },
-    caps
+    caps,
+    undefined,
+    idleOptions,
+    {
+      contextWindow: request.contextWindow,
+      nativeWebTools: request.nativeWebTools,
+      latestReminder: request.latestReminder,
+      userId: request.userId,
+      title: request.titleEnabled,
+      nativeImages: request.nativeImages
+    }
   )
 
   if (result.finishReason === 'error') {

@@ -144,6 +144,8 @@ export const createAgentSlice: StateCreator<StoreState, [], [], AgentSlice> = (s
     const state = get()
     const conv = state.getCurrentConversation()
     if (!conv) return
+    // 当前会话正在流式生成时禁止编辑历史消息，防止删掉消息后新内容被拒发而丢失
+    if (state.activeStreams[conv.id]) return
     const msgIndex = conv.messages.findIndex((m) => m.id === messageId)
     if (msgIndex === -1) return
     const msg = conv.messages[msgIndex]

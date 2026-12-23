@@ -117,9 +117,9 @@ describe('电脑历史记录 — 采集、时间线清理与上下文注入', ()
   })
 })
 
-describe('电脑操控 — 自适应思考强度提速与四边泛光虚拟光标 Overlay', () => {
-  it('按任务难度与操控阶段动态调节思考强度与光标速度（顺畅自动降 low 极速，失败自动升档自愈）', () => {
-    // 1. 简短直觉桌面操作 → 首轮自动切 low 极速 + 快速光标
+describe('电脑操控 — 满血自适应思考强度与四边泛光虚拟光标 Overlay', () => {
+  it('高阶思考强度永不降档（光标速度与思考深度解耦）；失败自动升档 max', () => {
+    // 1. 简短直觉桌面操作：base=ultra → 思考仍为 ultra，仅光标提速
     const quick = decideRoundReasoningEffort({
       baseEffort: 'ultra',
       thinkingMode: true,
@@ -130,11 +130,11 @@ describe('电脑操控 — 自适应思考强度提速与四边泛光虚拟光�
       lastRoundHadComputerUse: false,
       recentFailures: 0,
     })
-    expect(quick.effort).toBe('low')
+    expect(quick.effort).toBe('ultra')
     expect(quick.overlayMode).toBe('turbo')
     expect(quick.cursorMs).toBeLessThanOrEqual(120)
 
-    // 2. 电脑操控连续成功轮次 → 极速档 low + 95ms 光标
+    // 2. 电脑操控连续成功轮次：base=max → 思考保持 max（降档 low 属于降智被禁止）
     const fluent = decideRoundReasoningEffort({
       baseEffort: 'max',
       thinkingMode: true,
@@ -145,8 +145,23 @@ describe('电脑操控 — 自适应思考强度提速与四边泛光虚拟光�
       lastRoundHadComputerUse: true,
       recentFailures: 0,
     })
-    expect(fluent.effort).toBe('low')
+    expect(fluent.effort).toBe('max')
     expect(fluent.cursorMs).toBe(95)
+    expect(fluent.overlayMode).toBe('turbo')
+
+    // 2b. 高阶 base=high 同样不允许降档到 low，同时光标仍可 80ms 疾速
+    const fluentHigh = decideRoundReasoningEffort({
+      baseEffort: 'high',
+      thinkingMode: true,
+      adaptiveEnabled: true,
+      taskText: '继续操作界面',
+      round: 3,
+      hasVisualFrame: true,
+      lastRoundHadComputerUse: true,
+      recentFailures: 0,
+    })
+    expect(fluentHigh.effort).toBe('high')
+    expect(fluentHigh.cursorMs).toBe(80)
 
     // 3. 连续失败 → 自动升档 max 深度思考与精准光标
     const recover = decideRoundReasoningEffort({
@@ -161,6 +176,19 @@ describe('电脑操控 — 自适应思考强度提速与四边泛光虚拟光�
     })
     expect(recover.effort).toBe('max')
     expect(recover.cursorMs).toBeGreaterThan(fluent.cursorMs)
+
+    // 3b. 单次失败也自动升档 max（零成本顾虑，不保留低思考）
+    const recover1 = decideRoundReasoningEffort({
+      baseEffort: 'high',
+      thinkingMode: true,
+      adaptiveEnabled: true,
+      taskText: '点击提交按钮',
+      round: 2,
+      hasVisualFrame: true,
+      lastRoundHadComputerUse: true,
+      recentFailures: 1,
+    })
+    expect(recover1.effort).toBe('max')
 
     // 4. 复杂架构规划任务 → 保持用户高阶档位
     const arch = decideRoundReasoningEffort({

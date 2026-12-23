@@ -73,8 +73,8 @@ export const ProjectGroup = memo(function ProjectGroup({
               onRemove()
             }}
             className="rounded-control p-0.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-state-error"
-            title="从列表中移除项目"
-            aria-label="从列表中移除项目"
+            title="删除项目及旗下所有会话"
+            aria-label="删除项目及旗下所有会话"
           >
             <X size={12.5} />
           </button>

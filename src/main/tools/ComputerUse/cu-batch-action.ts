@@ -27,7 +27,7 @@ function toNativeBatchStep(step: BatchStepSpec): Record<string, unknown> | null 
   const cmd = NATIVE_BATCH_CMD_MAP[step.action]
   if (!cmd) return null
   if (cmd === 'capture') {
-    return { cmd: 'capture', maxDim: 1280, quality: 0.70 }
+    return { cmd: 'capture', maxDim: 1440, quality: 0.88 }
   }
   return { ...step, cmd }
 }
@@ -84,7 +84,7 @@ export async function doBatchActions(
       // 若连招最后一步不含截屏，顺手拉取一帧变化稳定画面供模型验收
       if (!shot) {
         const cap = await desktopEngineBridge
-          .command<{ screenshot?: string }>('wait_change', { timeoutMs: 500, maxDim: 1280, quality: 0.70 }, 2_500)
+          .command<{ screenshot?: string }>('wait_change', { timeoutMs: 500, maxDim: 1440, quality: 0.88 }, 2_500)
           .catch(() => null)
         if (cap?.screenshot) shot = cap.screenshot
       }

@@ -1,6 +1,7 @@
 import type { ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
 import { toolRegistry } from '@main/tools/ToolRegistry'
 import { toApiEffort } from '@main/deepseek/api'
+import { normalizeModelId, DS_MODEL_FLASH } from '@shared/models'
 import { agentConfig } from '@main/deepseek/context'
 import { evaluate, extractSubject, getConfigForMode, YOLO_CONFIG, SAFE_CONFIG, type PermissionConfig } from '@main/Permission'
 import { isPreviouslyRejected, rememberRejected } from '@main/deepseek/tool-permissions'
@@ -18,6 +19,23 @@ interface SubMessage {
 
 /** 子 Agent 禁用的工具 — 防递归套娃（子 Agent 不得再召唤子 Agent） */
 const FORBIDDEN_SUB_TOOLS = new Set(['agent_expert'])
+
+/** 官方协议：显式写入 thinking 开关（thinking: enabled/disabled）与思考强度 */
+function applySubAgentReasoningParams(
+  body: Record<string, unknown>,
+  context: ToolContext,
+  model: string
+): void {
+  const effort = context.subAgentReasoningEffort
+  if (context.sendReasoningParams !== false && effort && effort !== 'off') {
+    body.thinking = { type: 'enabled' }
+    body.reasoning_effort = toApiEffort(effort)
+    if (normalizeModelId(model) === DS_MODEL_FLASH) body.top_p = 0.95
+  } else {
+    if (context.sendReasoningParams !== false) body.thinking = { type: 'disabled' }
+    body.temperature = context.subAgentTemperature ?? 0.7
+  }
+}
 
 /** 子 Agent 权限配置解析 — 与主链路 tool-permissions.ts:34-38 同构（同规则源、同优先级） */
 function resolveSubAgentPermConfig(context: ToolContext): PermissionConfig {
@@ -107,16 +125,15 @@ export async function callSubAgentWithTools(
       if (controller.signal.aborted) break
       resetRoundTimeout()
 
+      const subModel = context.subAgentModel ?? context.model
       const body: Record<string, unknown> = {
-        model: context.subAgentModel ?? context.model,
+        model: subModel,
         messages,
         stream: false,
         max_tokens: context.subAgentMaxTokens ?? 8192,
         ...(toolDefs.length > 0 ? { tools: toolDefs, tool_choice: 'auto' } : {}),
-        ...(context.subAgentReasoningEffort && context.subAgentReasoningEffort !== 'off'
-          ? { enable_thinking: true, reasoning_effort: toApiEffort(context.subAgentReasoningEffort) }
-          : { temperature: context.subAgentTemperature ?? 0.7 })
       }
+      applySubAgentReasoningParams(body, context, subModel)
 
       const response = await fetch(url, {
         method: 'POST',
@@ -184,7 +201,7 @@ export async function callSubAgentWithTools(
         content: msg.content || '',
         tool_calls: msg.tool_calls
       }
-      if (context.subAgentReasoningEffort && context.subAgentReasoningEffort !== 'off') {
+      if (context.sendReasoningParams !== false && context.subAgentReasoningEffort && context.subAgentReasoningEffort !== 'off') {
         assistantSubMsg.reasoning_content = typeof msg.reasoning_content === 'string' ? msg.reasoning_content : ''
       }
       messages.push(assistantSubMsg)
@@ -309,15 +326,14 @@ export async function callSubAgentWithTools(
       content: '你已经完成了所有工具调用。请基于已有信息直接给出最终回答，不要再调用任何工具。'
     })
 
+    const finalModel = context.subAgentModel ?? context.model
     const finalBody: Record<string, unknown> = {
-      model: context.subAgentModel ?? context.model,
+      model: finalModel,
       messages,
       stream: false,
       max_tokens: context.subAgentMaxTokens ?? 8192,
-      ...(context.subAgentReasoningEffort && context.subAgentReasoningEffort !== 'off'
-        ? { enable_thinking: true, reasoning_effort: toApiEffort(context.subAgentReasoningEffort) }
-        : { temperature: context.subAgentTemperature ?? 0.7 })
     }
+    applySubAgentReasoningParams(finalBody, context, finalModel)
 
     const finalResponse = await fetch(url, {
       method: 'POST',

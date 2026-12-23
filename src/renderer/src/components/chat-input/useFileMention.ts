@@ -55,9 +55,11 @@ export function useFileMention(
     if (!ta) return
     const cursorPos = ta.selectionStart
     const beforeCursor = text.slice(0, cursorPos)
-    const atMatch = beforeCursor.match(/@([^\s@]*)$/)
+    // 仅当 `@` 前面不是邮箱局部字符（字母/数字/._%+-）时才触发提及候选：
+    // 既避免 user@gmail.com 这类邮箱误触，也保留「中文后紧跟 @」和工具栏 @ 按钮的正常唤起
+    const atMatch = beforeCursor.match(/(^|[^A-Za-z0-9._%+-])@([^\s@]*)$/)
     if (atMatch) {
-      setMentionQuery(atMatch[1])
+      setMentionQuery(atMatch[2])
       setShowFileMention(true)
       setSelectedMentionIndex(0)
     } else {
@@ -72,10 +74,11 @@ export function useFileMention(
     return projectFiles.filter((f) => f.toLowerCase().includes(lower)).slice(0, 10)
   }, [mentionQuery, projectFiles, currentMode, projectPath])
 
-  /** 桌面提及是否可候选 — 空 query 直接候选；否则按前缀模糊匹配 */
+  /** 桌面提及仅在用户明确输入前缀（@a / @ag / @桌 / @系）时候选，防止普通聊天打 `@` 直接按回车被吃掉 */
   const desktopMentionAvailable = useMemo(() => {
-    if (!mentionQuery) return true
-    return 'agent系统桌面'.includes(mentionQuery.toLowerCase())
+    const q = mentionQuery.trim().toLowerCase()
+    if (!q) return false
+    return 'agent系统桌面'.startsWith(q) || '桌面'.startsWith(q) || '系统桌面'.startsWith(q)
   }, [mentionQuery])
 
   /** 用选中的候选替换光标前的 @query */
@@ -85,7 +88,7 @@ export function useFileMention(
     const cursorPos = ta.selectionStart
     const beforeCursor = text.slice(0, cursorPos)
     const afterCursor = text.slice(cursorPos)
-    const nextBefore = beforeCursor.replace(/@([^\s@]*)$/, `${token} `)
+    const nextBefore = beforeCursor.replace(/(^|[^A-Za-z0-9._%+-])@([^\s@]*)$/, `$1${token} `)
     setText(nextBefore + afterCursor)
     setShowFileMention(false)
     requestAnimationFrame(() => {

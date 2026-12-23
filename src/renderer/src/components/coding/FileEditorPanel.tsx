@@ -1,20 +1,26 @@
-import { useState, useEffect, useCallback } from 'react'
-import { ArrowLeft, Save, Loader2, FileText } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { ArrowLeft, Save, Loader2, FileText, RefreshCw } from 'lucide-react'
 
 interface FileEditorPanelProps {
   filePath: string
   onBack: () => void
   onSaved?: () => void
+  /** AI 或外部工具修改项目文件时的刷新版本号 */
+  externalRefreshKey?: number
+  /** 通知父容器当前是否存在未保存更改 */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-/** 文件编辑器面板 — 内嵌在右侧栏中，覆盖文件树，带返回按钮 */
-export function FileEditorPanel({ filePath, onBack, onSaved }: FileEditorPanelProps): React.ReactElement {
+/** 文件编辑器面板 — 内嵌在右侧栏中，覆盖文件树，带返回与未保存保护、外部改动自动刷新 */
+export function FileEditorPanel({ filePath, onBack, onSaved, externalRefreshKey = 0, onDirtyChange }: FileEditorPanelProps): React.ReactElement {
   const [content, setContent] = useState('')
   const [originalContent, setOriginalContent] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [readOnly, setReadOnly] = useState(false)
+  const [externalChanged, setExternalChanged] = useState(false)
+  const lastAppliedRefreshRef = useRef(externalRefreshKey)
 
   const fileName = filePath.split(/[/\\]/).pop() || filePath
   const ext = fileName.split('.').pop()?.toLowerCase() || ''
@@ -34,6 +40,7 @@ export function FileEditorPanel({ filePath, onBack, onSaved }: FileEditorPanelPr
   const loadFile = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setExternalChanged(false)
     const result = await window.api.fs.readFileContent(filePath, 0)
     if (!result.success) {
       setError(result.error || '读取失败')
@@ -52,11 +59,44 @@ export function FileEditorPanel({ filePath, onBack, onSaved }: FileEditorPanelPr
 
   const hasChanges = content !== originalContent
 
+  useEffect(() => {
+    onDirtyChange?.(hasChanges)
+    return () => onDirtyChange?.(false)
+  }, [hasChanges, onDirtyChange])
+
+  // 当 AI 在后台修改文件时：若当前无未保存改动则静默同步最新内容，否则弹出提示条由用户决定是否重新加载
+  useEffect(() => {
+    if (externalRefreshKey === lastAppliedRefreshRef.current) return
+    // 正在加载/二进制文件时不要提前记已消费，否则 loading 结束后这次外部更新会被丢掉
+    if (isBinary || loading) return
+    lastAppliedRefreshRef.current = externalRefreshKey
+    void window.api.fs.readFileContent(filePath, 0).then((res) => {
+      if (!res.success) return
+      const diskContent = res.content || ''
+      if (diskContent === originalContent) return
+      if (!hasChanges) {
+        setContent(diskContent)
+        setOriginalContent(diskContent)
+        setExternalChanged(false)
+      } else {
+        setExternalChanged(true)
+      }
+    })
+  }, [externalRefreshKey, filePath, isBinary, loading, hasChanges, originalContent])
+
+  const handleBack = useCallback(() => {
+    if (hasChanges && !window.confirm(`文件「${fileName}」有未保存的更改，确定放弃并返回吗？`)) {
+      return
+    }
+    onBack()
+  }, [hasChanges, fileName, onBack])
+
   const handleSave = useCallback(async () => {
     setSaving(true)
     const result = await window.api.fs.writeFile(filePath, content)
     if (result.success) {
       setOriginalContent(content)
+      setExternalChanged(false)
       onSaved?.()
     } else {
       setError(result.error || '保存失败')
@@ -88,7 +128,7 @@ export function FileEditorPanel({ filePath, onBack, onSaved }: FileEditorPanelPr
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2 shrink-0">
         <div className="flex min-w-0 items-center gap-2">
           <button aria-label="返回文件树"
-            onClick={onBack}
+            onClick={handleBack}
             className="icon-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-card"
             title="返回文件树"
           >
@@ -121,6 +161,25 @@ export function FileEditorPanel({ filePath, onBack, onSaved }: FileEditorPanelPr
       <div className="px-3 py-1 border-b border-border-subtle-soft shrink-0">
         <p className="truncate text-caption text-text-muted" title={filePath}>{filePath}</p>
       </div>
+
+      {/* 外部修改提示条（仅在本地有未保存编辑时展示） */}
+      {externalChanged && (
+        <div className="flex items-center justify-between gap-2 border-b border-state-warning/30 bg-state-warning/10 px-3 py-1.5 text-caption text-state-warning shrink-0">
+          <span>磁盘文件已被外部或 AI 更新</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm('重新加载将覆盖当前未保存的编辑，确定重新加载吗？')) {
+                void loadFile()
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-control border border-state-warning/40 px-2 py-0.5 font-medium hover:bg-state-warning/15"
+          >
+            <RefreshCw size={10} />
+            重新加载
+          </button>
+        </div>
+      )}
 
       {/* 内容区 */}
       <div className="relative flex-1 overflow-hidden">

@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, statSync } from 'fs'
+import { extname } from 'path'
 import type { Tool } from '@main/tools/Tool'
 import type { ToolDefinition, ToolCall, ToolResult, StreamChunk, ToolContext } from '@shared/types'
 import { runCli, tryParseJson, getOfficeCliVersion, ensureOfficeCli } from './OfficeCliRunner'
@@ -139,7 +141,7 @@ export class OfficeDocsTool implements Tool {
         return this.error(toolCall.id, `${errMsg}${suggestion}`)
       }
 
-      return this.formatSuccess(toolCall.id, action, result.stdout)
+      return this.formatSuccess(toolCall.id, action, result.stdout, (args.outputPath as string) || '')
     } catch (e) {
       return this.error(toolCall.id, `OfficeCLI 执行失败: ${(e as Error).message}`)
     }
@@ -262,20 +264,62 @@ export class OfficeDocsTool implements Tool {
     return runCli(cliArgs, { timeout: 90, signal })
   }
 
-  /** 成功结果格式化 — 附带版本信息与产物路径 */
-  private async formatSuccess(id: string, action: Action, stdout: string): Promise<ToolResult> {
+  /** 从 officecli view 输出中提取渲染截图路径并读取为 dataUrl，直接喂入原生 ViT 视觉自愈 */
+  private extractRenderedScreenshot(stdout: string, explicitOutputPath?: string): string | undefined {
+    const candidates: string[] = []
+    if (explicitOutputPath) candidates.push(explicitOutputPath)
+
+    const parsed = tryParseJson<Record<string, unknown>>(stdout)
+    if (parsed && typeof parsed === 'object') {
+      const pushPath = (v: unknown): void => {
+        if (typeof v === 'string' && /\.(png|jpe?g|webp)$/i.test(v)) candidates.push(v)
+        else if (Array.isArray(v)) v.forEach(pushPath)
+      }
+      pushPath(parsed.output)
+      pushPath(parsed.path)
+      pushPath(parsed.file)
+      pushPath(parsed.files)
+      pushPath(parsed.images)
+      pushPath(parsed.screenshots)
+    }
+
+    const regexMatches = stdout.match(/[A-Za-z]:\\[^\s"'<>|]+\.(?:png|jpe?g|webp)|\/[^\s"'<>|]+\.(?:png|jpe?g|webp)/gi)
+    if (regexMatches) candidates.push(...regexMatches)
+
+    for (const p of candidates) {
+      try {
+        if (!existsSync(p)) continue
+        const st = statSync(p)
+        if (!st.isFile() || st.size === 0 || st.size > 10 * 1024 * 1024) continue
+        const buf = readFileSync(p)
+        const mime = extname(p).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg'
+        return `data:${mime};base64,${buf.toString('base64')}`
+      } catch {
+        continue
+      }
+    }
+    return undefined
+  }
+
+  /** 成功结果格式化 — 附带版本信息、产物路径，以及 view 截图直通原生视觉通道 */
+  private async formatSuccess(id: string, action: Action, stdout: string, outputPath?: string): Promise<ToolResult> {
     const version = await getOfficeCliVersion()
     const content = stdout.trim() || `操作 ${action} 完成（无输出）`
+    const screenshot = action === 'view' ? this.extractRenderedScreenshot(stdout, outputPath) : undefined
     return {
       toolCallId: id,
       toolName: 'office_docs',
-      content,
+      content: screenshot
+        ? `${content}\n\n[视觉自检已接通] 渲染后的页面截图已自动送入原生视觉通道，请仔细检查是否存在文字溢出、图表遮挡、表格截断或留白失衡，如有瑕疵请立即修正并重新保存。`
+        : content,
       success: true,
       displayType: 'text',
+      ...(screenshot ? { screenshot } : {}),
       metadata: {
         action,
         officeCliVersion: version,
-        isJsonOutput: stdout.trim().startsWith('{') || stdout.trim().startsWith('[')
+        isJsonOutput: stdout.trim().startsWith('{') || stdout.trim().startsWith('['),
+        hasRenderedScreenshot: Boolean(screenshot),
       }
     }
   }

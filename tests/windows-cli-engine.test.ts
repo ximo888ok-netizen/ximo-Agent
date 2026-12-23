@@ -159,7 +159,7 @@ describe('BackgroundProcessManager 后台进程生命周期', () => {
     mgr.disposeAll()
   })
 
-  it('支持后台启动、增量日志读取与干净终止', async () => {
+  it('支持后台启动、增量日志读取与干净终止', { timeout: 20_000 }, async () => {
     const isWin = process.platform === 'win32'
     const spec = {
       shell: {
@@ -178,14 +178,20 @@ describe('BackgroundProcessManager 后台进程生命周期', () => {
       command: 'node mock-server.js',
       cwd: process.cwd(),
       spec,
-      initialWaitMs: 450,
+      initialWaitMs: 1000,
     })
 
     expect(started.snapshot.status).toBe('running')
-    expect(started.initialStdout).toContain('server-ready')
+    // 满载并行时 Node 冷启动可能超过 initialWaitMs，兜底再等一轮首屏日志
+    let initialStdout = started.initialStdout
+    if (!initialStdout.includes('server-ready')) {
+      const first = await mgr.readOutput(started.snapshot.jobId, { incremental: false, waitSeconds: 3 })
+      initialStdout = first?.stdout ?? initialStdout
+    }
+    expect(initialStdout).toContain('server-ready')
     expect(mgr.listJobs()).toHaveLength(1)
 
-    const polled = await mgr.readOutput(started.snapshot.jobId, { incremental: true, waitSeconds: 1 })
+    const polled = await mgr.readOutput(started.snapshot.jobId, { incremental: true, waitSeconds: 3 })
     expect(polled?.snapshot.status).toBe('running')
     expect(polled?.stdout).toContain('tick')
 

@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@shared/types'
 
 /** 视为「任务产物」的工具 — 这些工具会把内容写到磁盘 */
-const ARTIFACT_TOOLS = new Set(['file_write', 'file_edit', 'multi_edit', 'move_file', 'office_docs'])
+const ARTIFACT_TOOLS = new Set(['file_write', 'file_edit', 'multi_edit', 'move_file', 'office_docs', 'data_analyst'])
 
 export interface SessionArtifact {
   path: string
@@ -15,6 +15,7 @@ export const ARTIFACT_TOOL_LABELS: Record<string, string> = {
   multi_edit: '批量改',
   move_file: '移动',
   office_docs: '文档',
+  data_analyst: '图表',
 }
 
 /** 从会话消息里提取本次会话写出的文件（同一路径只保留最后一次） */
@@ -23,9 +24,16 @@ export function collectArtifacts(messages: ChatMessage[]): SessionArtifact[] {
   for (const msg of messages) {
     for (const res of msg.toolResults ?? []) {
       if (!res.success || !ARTIFACT_TOOLS.has(res.toolName)) continue
+      // data_analyst 产出的图表数组直接纳入产物台
+      if (res.toolName === 'data_analyst' && Array.isArray((res.metadata as { charts?: unknown })?.charts)) {
+        for (const chartPath of (res.metadata as { charts: string[] }).charts) {
+          if (typeof chartPath === 'string' && chartPath) byPath.set(chartPath, 'data_analyst')
+        }
+        continue
+      }
       const call = msg.toolCalls?.find((c) => c.id === res.toolCallId)
       const args = call?.arguments ?? {}
-      const raw = args.path ?? args.file_path ?? args.destination
+      const raw = args.outputPath ?? args.filePath ?? args.path ?? args.file_path ?? args.destPath ?? args.destination
       if (typeof raw !== 'string' || !raw) continue
       byPath.set(raw, res.toolName)
     }

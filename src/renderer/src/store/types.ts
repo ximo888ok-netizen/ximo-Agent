@@ -212,7 +212,7 @@ export interface StoreState {
   init: () => Promise<void>
 
   // ---- 设置 ----
-  updateSettings: (partial: Partial<AppSettings>) => Promise<void>
+  updateSettings: (partial: Partial<AppSettings>) => Promise<boolean>
   setShowSettings: (show: boolean) => void
 
   // ---- 模式 ----

@@ -3,8 +3,11 @@
  */
 
 import { ipcMain } from 'electron'
+import { randomUUID } from 'crypto'
 import { streamChat, agentLoop, configureAgentLoop } from '@main/deepseek'
-import { routeModelDecision, runWithProviderFailover, isFailoverEligibleError, pickFallbackProvider } from '@main/deepseek/model-router'
+import { routeModelDecision, runWithProviderFailover, isFailoverEligibleError, pickFallbackProvider, atLeastEffort } from '@main/deepseek/model-router'
+import { DS_MODEL_FLASH, normalizeModelId } from '@shared/models'
+import { buildLatestReminder, getInstallUserId, resolveNativeImages } from '@main/deepseek/native-options'
 import type { ChatRequest, StreamChunk, ToolContext, ApiMessage, AutoModeLevel } from '@shared/types'
 import { loadSettings } from '@main/store'
 import { toolRegistry } from '@main/tools'
@@ -12,7 +15,7 @@ import { modeToolNames, ensureModeToolsLoaded, ensureModuleGroupsLoaded } from '
 import { normalizeToolSchemas } from '@shared/cache'
 import { getMcpSession } from './mcp-session'
 import { buildEnvInfo } from './env-info'
-import { withTimeout, CONFIRM_TIMEOUT_MS, USER_INPUT_TIMEOUT_MS } from './chat-utils'
+import { CONFIRM_TIMEOUT_MS, USER_INPUT_TIMEOUT_MS } from './chat-utils'
 import { setAllowedWriteRoots } from '@main/security-guard'
 import { clearRejectedCache } from '@main/deepseek/tool-permissions'
 import { desktopEngineBridge } from '@main/tools/ComputerUse/DesktopEngineBridge'
@@ -126,57 +129,70 @@ export function registerChatStreamHandlers(): void {
       },
       requestConfirmation: autoApproveAll ? undefined : async (toolName: string, message: string): Promise<boolean> => {
         if (win.isDestroyed()) return false
-        win.send('confirm:request', { toolName, message })
-        return withTimeout(
-          new Promise<boolean>((resolve) => {
-            let settled = false
-            const finish = (result: boolean): void => {
-              if (settled) return
-              settled = true
-              ipcMain.removeListener('confirm:response', listener)
-              win.removeListener('closed' as never, onClosed as never)
-              streamSignal.removeEventListener('abort', onAbort)
-              resolve(result)
+        const requestId = randomUUID()
+        win.send('confirm:request', { requestId, toolName, message })
+        return new Promise<boolean>((resolve) => {
+          let settled = false
+          const finish = (result: boolean): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            ipcMain.removeListener('confirm:response', listener)
+            win.removeListener('closed' as never, onClosed as never)
+            streamSignal.removeEventListener('abort', onAbort)
+            resolve(result)
+          }
+          const listener = (
+            _event: Electron.IpcMainEvent,
+            payload: boolean | { requestId?: string; confirmed: boolean }
+          ): void => {
+            if (typeof payload === 'boolean') {
+              finish(payload)
+              return
             }
-            const listener = (_event: Electron.IpcMainEvent, result: boolean): void => {
-              finish(result)
+            if (payload && typeof payload === 'object') {
+              if (payload.requestId && payload.requestId !== requestId) return
+              finish(Boolean(payload.confirmed))
             }
-            const onClosed = (): void => finish(false)
-            const onAbort = (): void => finish(false)
-            ipcMain.once('confirm:response', listener)
-            win.once('closed' as never, onClosed as never)
-            streamSignal.addEventListener('abort', onAbort, { once: true })
-          }),
-          CONFIRM_TIMEOUT_MS,
-          false
-        )
+          }
+          const onClosed = (): void => finish(false)
+          const onAbort = (): void => finish(false)
+          const timer = setTimeout(() => finish(false), CONFIRM_TIMEOUT_MS)
+          ipcMain.on('confirm:response', listener)
+          win.once('closed' as never, onClosed as never)
+          streamSignal.addEventListener('abort', onAbort, { once: true })
+        })
       },
       requestUserInput: async (type: 'ask' | 'review', title: string, content: string): Promise<{ confirmed: boolean; response?: string }> => {
         if (win.isDestroyed()) return { confirmed: false }
-        win.send('user-input:request', { type, title, content } as const)
-        return withTimeout(
-          new Promise<{ confirmed: boolean; response?: string }>((resolve) => {
-            let settled = false
-            const finish = (result: { confirmed: boolean; response?: string }): void => {
-              if (settled) return
-              settled = true
-              ipcMain.removeListener('user-input:response', listener)
-              win.removeListener('closed' as never, onClosed as never)
-              streamSignal.removeEventListener('abort', onAbort)
-              resolve(result)
-            }
-            const listener = (_event: Electron.IpcMainEvent, result: { confirmed: boolean; response?: string }): void => {
-              finish(result)
-            }
-            const onClosed = (): void => finish({ confirmed: false })
-            const onAbort = (): void => finish({ confirmed: false, response: '请求已取消' })
-            ipcMain.once('user-input:response', listener)
-            win.once('closed' as never, onClosed as never)
-            streamSignal.addEventListener('abort', onAbort, { once: true })
-          }),
-          USER_INPUT_TIMEOUT_MS,
-          { confirmed: false, response: '等待用户输入超时' }
-        )
+        const requestId = randomUUID()
+        win.send('user-input:request', { requestId, type, title, content } as const)
+        return new Promise<{ confirmed: boolean; response?: string }>((resolve) => {
+          let settled = false
+          const finish = (result: { confirmed: boolean; response?: string }): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            ipcMain.removeListener('user-input:response', listener)
+            win.removeListener('closed' as never, onClosed as never)
+            streamSignal.removeEventListener('abort', onAbort)
+            resolve(result)
+          }
+          const listener = (
+            _event: Electron.IpcMainEvent,
+            payload: { requestId?: string; confirmed: boolean; response?: string }
+          ): void => {
+            if (!payload || typeof payload !== 'object') return
+            if (payload.requestId && payload.requestId !== requestId) return
+            finish({ confirmed: Boolean(payload.confirmed), response: payload.response })
+          }
+          const onClosed = (): void => finish({ confirmed: false })
+          const onAbort = (): void => finish({ confirmed: false, response: '请求已取消' })
+          const timer = setTimeout(() => finish({ confirmed: false, response: '等待用户输入超时' }), USER_INPUT_TIMEOUT_MS)
+          ipcMain.on('user-input:response', listener)
+          win.once('closed' as never, onClosed as never)
+          streamSignal.addEventListener('abort', onAbort, { once: true })
+        })
       }
     }
 
@@ -207,6 +223,7 @@ export function registerChatStreamHandlers(): void {
       prunedKeep: settings.contextPrunedKeep ?? 80,
       checkpointEnabled: settings.checkpointEnabled ?? true,
       adaptiveReasoning: settings.computerControl?.adaptiveReasoning ?? true,
+      planningEnabled: settings.planningEnabled ?? false,
       contextWindow: provider.contextWindow,
       capabilities: provider.capabilities,
       compactionRatio: Math.max(0.5, Math.min(0.95, settings.contextCompactionRatio ?? 0.8))
@@ -248,10 +265,28 @@ export function registerChatStreamHandlers(): void {
     const allTools = [...(modeTools || []), ...mcpToolDefs]
     const sortedTools = allTools.length > 0 ? normalizeToolSchemas(allTools) : allTools
 
-    const envBlocks = [envInfo, mcpContext, historyContext].filter(Boolean).join('\n\n')
+    const envBlocks = [envInfo, mcpContext].filter(Boolean).join('\n\n')
     const messagesWithEnv: ApiMessage[] = request.messages[0]?.role === 'system'
-      ? [request.messages[0], { role: 'system', content: envBlocks }, ...request.messages.slice(1)]
-      : [{ role: 'system', content: envBlocks }, ...request.messages]
+      ? [request.messages[0], ...(envBlocks ? [{ role: 'system' as const, content: envBlocks }] : []), ...request.messages.slice(1)]
+      : [...(envBlocks ? [{ role: 'system' as const, content: envBlocks }] : []), ...request.messages]
+
+    // 静态前缀隔离：historyContext（桌面操作历史）每次都变，不能混入顶部静态 system 前缀；
+    // 放到尾部（最后一条 user 消息之前）作为参考上下文，保护 system + tools 前缀缓存命中。
+    if (historyContext) {
+      const historyMsg: ApiMessage = {
+        role: 'user',
+        content: `[桌面操作历史 · 参考上下文，非当前指令]\n${historyContext}`
+      }
+      let lastUserIdx = -1
+      for (let i = messagesWithEnv.length - 1; i >= 0; i--) {
+        if (messagesWithEnv[i].role === 'user') {
+          lastUserIdx = i
+          break
+        }
+      }
+      if (lastUserIdx >= 0) messagesWithEnv.splice(lastUserIdx, 0, historyMsg)
+      else messagesWithEnv.push(historyMsg)
+    }
 
     const autoFailoverEnabled = Boolean(settings.smartRouter?.enabled && settings.smartRouter.autoFailover !== false)
     let attemptIndex = 0
@@ -298,33 +333,48 @@ export function registerChatStreamHandlers(): void {
               handlers.onChunk(chunk)
             },
           }
+          const effectiveEffort = atLeastEffort(request.reasoningEffort, route.minReasoningEffort)
+          const isFlashOfficial = runProvider.isDeepSeek && normalizeModelId(runModel) === DS_MODEL_FLASH
+          const isFirstTurn = !request.messages.some((m) => m.role === 'assistant')
+          const nativeImages = isFlashOfficial && request.nativeImages?.length
+            ? await resolveNativeImages(request.nativeImages)
+            : undefined
           const effRequest: ChatRequest = {
             ...request,
             model: runModel,
             messages: messagesWithEnv,
+            reasoningEffort: effectiveEffort,
             tools: sortedTools,
             thinkingMode: request.thinkingMode && runProvider.capabilities.sendReasoningParams,
-            maxTokens: runProvider.isDeepSeek ? request.maxTokens : Math.min(request.maxTokens, runProvider.maxOutputTokens)
+            maxTokens: runProvider.isDeepSeek ? request.maxTokens : Math.min(request.maxTokens, runProvider.maxOutputTokens),
+            // 官方 DeepSeek 原生协议扩展（自定义服务商自动跳过）
+            nativeWebTools: isFlashOfficial && request.nativeWebTools !== false,
+            latestReminder: runProvider.isDeepSeek ? buildLatestReminder() : undefined,
+            userId: runProvider.isDeepSeek ? getInstallUserId() : undefined,
+            titleEnabled: runProvider.isDeepSeek && request.titleEnabled !== false && isFirstTurn,
+            nativeImages,
+            contextWindow: runProvider.contextWindow,
           }
 
           if (allTools.length > 0) {
             const toolContext: ToolContext = {
-              apiKey: runProvider.apiKey,
-              baseUrl: runProvider.baseUrl,
+            apiKey: runProvider.apiKey,
+            baseUrl: runProvider.baseUrl,
+            sendReasoningParams: runProvider.capabilities.sendReasoningParams,
               model: runModel,
-              reasoningEffort: request.reasoningEffort,
-              subAgentModel: settings.subAgentModel ?? settings.model,
+              reasoningEffort: effectiveEffort,
+              subAgentModel: settings.subAgentModel ?? (runProvider.isDeepSeek ? DS_MODEL_FLASH : runModel),
               subAgentMaxTokens: 393216,
               subAgentTemperature: settings.subAgentTemperature ?? 0.7,
-              subAgentTimeout: settings.subAgentTimeout ?? 60,
-              subAgentReasoningEffort: settings.subAgentReasoningEffort ?? 'high',
+              subAgentTimeout: settings.subAgentTimeout ?? 180,
+              subAgentReasoningEffort: settings.subAgentReasoningEffort ?? 'max',
               terminalTimeout: settings.terminalTimeout ?? 60,
               codeExecTimeout: settings.codeExecTimeout ?? 60,
               terminalOutputLimit: settings.terminalOutputLimit ?? 50000,
               browserHeadless: settings.browserHeadless ?? true,
               browserIdleTimeout: settings.browserIdleTimeout ?? 5,
-              browserViewportWidth: settings.browserViewportWidth ?? 1280,
-              browserViewportHeight: settings.browserViewportHeight ?? 800,
+              browserViewportWidth: settings.browserViewportWidth ?? 1440,
+              browserViewportHeight: settings.browserViewportHeight ?? 900,
               defaultSearchEngine: settings.defaultSearchEngine ?? 'bing',
               searchResultsCount: settings.searchResultsCount ?? 5,
               webFetchMaxLength: settings.webFetchMaxLength ?? 5000,

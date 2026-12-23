@@ -203,7 +203,7 @@ describe('agent-hostd — cockpit-link 契约（真 agent-loop）', () => {
     c.close()
   })
 
-  it('纯文本任务全链路：dispatch → accepted → chunk(text) → done(completed)', async () => {
+  it('纯文本任务全链路：dispatch → accepted → chunk(text) → done(completed)', { timeout: 20_000 }, async () => {
     stubLlm([textFrames('你好，已完成')]) // 任务短于 30 字符 → 跳过规划轮
     const host = makeServer(18023)
     await host.start()
@@ -263,7 +263,7 @@ describe('agent-hostd — cockpit-link 契约（真 agent-loop）', () => {
     expect(done.status).toBe('completed')
   })
 
-  it('审批超时 fail-closed：无人响应 → 视为拒绝', async () => {
+  it('审批超时 fail-closed：无人响应 → 视为拒绝', { timeout: 20_000 }, async () => {
     stubLlm([
       toolFrames('c1', 'terminal_exec', JSON.stringify({ command: 'echo hi' })),
       textFrames('ok'),

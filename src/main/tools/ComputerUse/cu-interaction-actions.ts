@@ -48,7 +48,7 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
       try {
         const changed = await desktopEngineBridge.command<{ screenshot?: string }>(
           'wait_change',
-          { timeoutMs: 700, maxDim: 1024, quality: 0.70 },
+          { timeoutMs: 700, maxDim: 1440, quality: 0.88 },
           3_000,
         )
         screenshot = changed.screenshot
@@ -423,7 +423,7 @@ export async function doWait(toolCall: ToolCall): Promise<ToolResult> {
         changed?: boolean
         screenshot?: string
         elapsedMs?: number
-      }>('wait_change', { timeoutMs: Math.min(timeoutMs, 8_000), maxDim: 1280, quality: 0.70 }, timeoutMs + 2_000)
+      }>('wait_change', { timeoutMs: Math.min(timeoutMs, 8_000), maxDim: 1440, quality: 0.88 }, timeoutMs + 2_000)
       return {
         toolCallId: toolCall.id,
         toolName: 'computer_use',

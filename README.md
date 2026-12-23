@@ -1,7 +1,7 @@
 # Ximo-Agent
 
-> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.2`  
-> 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 原生并行工具与长程 Computer Use · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0 · 110+ 模型品牌 Logo · 254 位 AI 专家  
+> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.3`  
+> 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 / V4-Pro 能力分工路由 · Swarm v3 多 Agent 集群 · PTC 代码编排 · WebMCP · 自进化记忆 · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0  
 > 基于 Electron 33 + React 18 + TypeScript
 
 ---
@@ -132,23 +132,24 @@
 
 ### 办公模式（Office）
 面向文档处理、信息搜集、会议纪要等场景。
-- **联网搜索**：多引擎搜索（Bing/Baidu/DuckDuckGo）+ 网页抓取 + 缓存
-- **浏览器自动化**：Playwright 驱动的完整浏览器操控
-- **桌面操控**：pi-computer-use 桥接，可操控电脑 UI
-- **Office 文档**：OfficeCLI 驱动的 Word/Excel/PowerPoint 读改（`office_docs`）
+- **联网搜索**：多引擎搜索（Bing/Baidu/DuckDuckGo）+ 网页抓取 + 缓存 + 官方原生深度搜索
+- **浏览器自动化**：Playwright 驱动的完整浏览器操控 + WebBridge/WebMCP 本机登录态接管
+- **PTC 代码编排**：`ptc_exec` 在本地沙箱中用一段异步脚本批量编排工具调用
+- **桌面操控**：原生 Rust 桌面引擎 + Win32 常驻 Worker + pi-computer-use 桥接
+- **Office 文档**：OfficeCLI 驱动的 Word/Excel/PowerPoint 读改（`office_docs`）+ 本地 Python 数据分析图表（`data_analyst`）+ 多文档/PDF 解析（`doc_parse`）
 - **虚拟桌面**：`virtual_desktop` 按 Windows 虚拟桌面分组管理窗口，Agent 可在独立桌面空间中工作，不打扰用户当前桌面
-- **Agent 桌面**：`wsl_desktop` 在 WSL2 + Xvfb 的隔离 Linux 桌面中操作，画面实时投射到右侧面板（见 [Agent 桌面](#agent-桌面wsl-隔离环境)）
+- **Agent 桌面**：`wsl_desktop` 在 WSL + Xvfb 的隔离 Linux 桌面中操作，画面实时投射到右侧面板
 - **技能录制**：rrweb 录制操作序列，沉淀为可复用技能
-- **AI 专家库**：254 位专家按需激活
 - **网络抓包**：API 抽取、JS Hook、Storage 检查
 
 ### 编程模式（Coding）
 面向代码开发、调试、重构等任务。
 - **文件系统**：完整的文件 CRUD + 搜索 + 批量编辑
-- **代码质量**：代码执行、Lint、格式化、依赖检查、项目索引
-- **AI 代码审查**：阿里 OCR (Open Code Review) 集成，确定性工程 + LLM 混合审查
-- **终端**：命令执行，支持指定工作目录和超时
-- **Git 操作**：状态查看、差异对比、提交、分支管理
+- **代码质量**：编译级 LSP 诊断（`code_lsp`）、仓库骨架图（`repo_map`）、Lint、格式化、依赖检查、项目索引
+- **终端**：双轨智能 Shell（POSIX / PowerShell）、后台进程管理、环境变量净化与高危命令拦截
+- **Git 操作**：状态查看、差异对比、提交、分支管理 + `git_worktree` 并行隔离沙箱
+- **浏览器 / 网络**：运行态浏览器自动化、WebMCP 原生网页协议、网络抓包与存储检查
+- **PTC 代码编排**：`ptc_exec` 单轮批量执行多工具循环与并发扇出
 - **Checkpoint 系统**：文件修改自动创建快照，支持按轮次回滚
 - **Plan/Spec 工作流**：`/plan` 提问规划，`/spec` 需求规范审核
 - **语义索引**：扫描源码导出符号，支持按符号名搜索定位
@@ -156,12 +157,12 @@
 ### 设计模式（Design）
 面向 UI 设计、原型生成、设计审查等场景。
 - **UI 生成**：AI 驱动的 React + Tailwind CSS 组件生成
-- **实时预览**：独立 Electron 窗口预览 HTML/React 组件
+- **活体多画板**：`canvas_artboard` 输出 HTML/React 画板并在右栏活体画布中实时渲染
+- **真视觉自愈**：`design_visual_verify` 用 Playwright 双视口真实渲染 + DOM/WCAG 审计 + 截图回灌原生视觉模型
 - **130+ 设计系统**：Apple、Stripe、Notion、OpenAI 等品牌设计 token
 - **4 套设计模板**：网页原型、仪表盘、移动端 App、SaaS 着陆页
 - **139 个 UI 动效组件**：交互组件、动画效果、背景特效、文字动画
 - **主题设计**：`theme_design` 一键应用品牌主题到应用外观
-- **设计审查**：UX 质量审查、可量化审计、无障碍（WCAG 2.1 AA）专项
 - **颜色系统分析**：色阶、对比度、语义色映射、暗色适配
 - **自由画布**：拖拽式组件布局
 
@@ -266,27 +267,30 @@
 
 | 工具域 | 工具列表 | 模式 |
 |--------|----------|------|
-| **WebIntelligence** | `web_search`、`web_fetch`、`web_cache`、`web_research` | 办公/编程/设计 |
-| **Browser** | `browser_navigate`、`browser_click`、`browser_type`、`browser_screenshot`、`browser_get_content`、`browser_execute_js`、`browser_network_monitor` | 办公 |
-| **ComputerUse** | `computer_use`、`find_roots`、`observe_ui`、`search_ui`、`act_ui`、`read_text`、`wait_for` | 办公 |
+| **WebIntelligence** | `web_search`、`web_fetch`、`web_cache`、`web_research` | 全部 |
+| **Browser** | `browser_navigate`、`browser_click`、`browser_type`、`browser_screenshot`、`browser_get_content`、`browser_execute_js`、`browser_network`、`webmcp_bridge`（CDP 本机登录态接管 + WebMCP 原生协议） | 办公/编程/设计 |
+| **PTC** | `ptc_exec`（Programmatic Tool Calling 本地代码编排沙箱，嵌套调用走权限引擎） | 办公/编程/设计 |
+| **ComputerUse** | `computer_use`（一体化桌面操控：原生 Rust 引擎 / Win32 常驻 Worker / PiBridge 多级降级） | 办公 |
 | **VirtualDesktop** | `virtual_desktop`（Windows 虚拟桌面分组管理） | 办公 |
-| **AgentWorkspace** | `wsl_desktop`（WSL2 + Xvfb 隔离桌面，xdotool 操作 / 截屏 / 画面流） | 办公 |
+| **AgentWorkspace** | `wsl_desktop`（WSL + Xvfb 隔离桌面，xdotool 操作 / 截屏 / 画面流） | 办公 |
 | **FileSystem** | `file_read`、`file_write`、`file_list`、`file_search`、`file_edit`、`file_delete`、`multi_edit`、`move_file`、`todo_write` | 全部 |
-| **CodeQuality** | `code_execute`、`code_lint`、`code_format`、`dependency_check`、`project_context`、`project_index` | 办公/编程 |
-| **CodeReview** | `code_review`（阿里 OCR 混合审查） | 全部 |
-| **Terminal** | `terminal_exec` | 办公/编程 |
-| **Git** | `git_operations` | 办公/编程 |
-| **Design** | `design_critique`、`design_audit`、`design_a11y`、`design_color`、`design_preview`、`design_template`、`design_style`、`design_component`、`theme_design` | 设计 |
+| **CodeQuality** | `code_lsp`（编译级诊断/定义/引用）、`repo_map`（依赖权重骨架图）、`code_lint`、`code_format`、`dependency_check`、`project_context`、`project_index` | 编程 |
+| **Terminal** | `terminal_exec`、`terminal_output`、`terminal_kill`（双轨 Shell + 后台进程 + 沙箱净化） | 办公/编程 |
+| **Git** | `git_operations`、`git_worktree`（Worktree 并行隔离） | 编程 |
+| **Design** | `canvas_artboard`、`design_visual_verify`、`design_color`、`design_template`、`design_style`、`design_component`、`theme_design` | 设计 |
+| **Office** | `office_docs`（OfficeCLI 驱动 Word/Excel/PowerPoint）、`data_analyst`（Python/DuckDB 图表）、`doc_parse`（多文档/PDF 解析） | 办公 |
 | **UIGenerate** | `ui_generate` | 设计 |
-| **Skill** | `skill_record`、`skill_invoke`、`agent_expert` | 全部 |
+| **Skill** | `skill_record`、`skill_invoke` | 全部 |
 | **DynamicTool** | `create_tool`（运行时创建自定义工具） | 全部 |
-| **Office** | `office_docs`（OfficeCLI 驱动 Word/Excel/PowerPoint） | 办公 |
-| **Vision** | `vision_analyze`（Agnes 2.5 Flash 视觉模型） | 全部 |
+| **AgentSystem** | `background_agent`（后台实例 / Team 编排 / Wide Swarm / A2A） | 全部 |
+| **Vision** | `vision_analyze`（视觉桥接） | 全部 |
 | **Memory** | `memory_update`（模式记忆） | 全部 |
 | **Knowledge** | `knowledge`（知识库） | 全部 |
 | **PlanSpec** | `plan_ask`、`spec_review` | 编程 |
-| **Network** | `network_capture`、`network_replay`、`storage_inspect`、`js_hook`、`api_extract` | 办公 |
-| **MCP** | 动态注册（外部 MCP 服务器桥接） | 办公 |
+| **Network** | `network_capture`、`network_replay`、`storage_inspect`、`js_hook`、`api_extract` | 编程 |
+| **MCP** | 动态注册（外部 MCP 服务器桥接） | 按需 |
+
+> 新增 **WindowsSandboxGuard**：终端子进程剥离 API Key / 云凭据 / Token 环境变量，并拦截 `.ssh` / `.aws` / 浏览器 Cookie 数据库 / `diskpart` / `bcdedit` / 卷影删除等高危命令。
 
 ### 工具接口
 
@@ -842,6 +846,16 @@ npm run download-whisper   # 下载本地语音识别模型
 ---
 
 ## 更新日志
+
+### v1.5.3（2026-12-23）
+
+- **DeepSeek V4 官方协议对齐**：新增模型研究报告；修正 `thinking: { type }` 思考开关协议、思考模式参数约束、精确 1,048,576 上下文窗口与 393,216 最大输出；支持 `latest_reminder`、匿名 `user_id`、会话 `title`、原生图片、官方服务端搜索/读链接工具、`server_tool_calls` 与双帧视觉差分。
+- **能力分工路由与异构双脑**：视觉 / CUA / 并行探索锁定 Flash（max），仅超长多跳检索 / 极难推理 / 架构安全审计升档 Pro（max）；官方 Flash 主模型自动切换 V4-Pro（max）监督审查与红队收口审计；Pro `leading-only` 中段指令适配；并行并发提升至 16。
+- **工具生态扩展**：新增 `code_lsp`、`repo_map`、`git_worktree`、`webmcp_bridge`、`ptc_exec`、`data_analyst`、`doc_parse`、`canvas_artboard`、`design_visual_verify`；模式工具清单按能力收口；新增 `WindowsSandboxGuard` 终端环境净化与高危命令拦截。
+- **Swarm v3 多 Agent 集群**：`TeamOrchestrator` 支持 Pipeline / Parallel / DAG / Best-of-N 异构裁判，新增 `WideSwarmEngine`（最高 100 子任务滑窗并发）、`A2aClient`（A2A 外部 Agent 联邦）、explorer / worker / critic 角色分级与只读工具白名单，支持中途纠偏与唤醒续跑。
+- **Sleep-Time 自进化**：新增 `SleepTimeEngine`，任务轨迹写入情景记忆，空闲期蒸馏可复用技能与双时态记忆事实，支持手动触发。
+- **界面升级**：编程模式变更面板重做与内嵌终端；设计模式活体多画板；办公概览、设置保存/未保存确认、侧栏与文件提及等优化。
+- **测试稳定性**：修复全量并行下集成测试超时抖动（host / 后台进程 / Worktree / Team / store 持久化）。
 
 ### v1.5.2（2026-12-22）
 

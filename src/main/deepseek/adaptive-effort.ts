@@ -74,24 +74,38 @@ export function decideRoundReasoningEffort(input: AdaptiveEffortInput): Adaptive
     }
   }
 
-  // 1. 失败恢复 / 卡滞纠偏 → 自动升档深度思考
+  const isHighTier = baseEffort === 'high' || baseEffort === 'max' || baseEffort === 'ultra'
+
+  // 1. 失败恢复 / 卡滞纠偏 → 自动升档至 max 深度思考（零成本顾虑，绝不降智）
   if (recentFailures > 0 || stagnationDetected) {
-    const recoveryEffort: ReasoningEffort = recentFailures >= 2 || stagnationDetected ? 'max' : 'high'
+    const recoveryEffort: ReasoningEffort = baseEffort === 'ultra' ? 'ultra' : 'max'
     return {
       effort: recoveryEffort,
       cursorMs: getCursorSpeedForEffort(recoveryEffort),
       overlayMode: 'observing',
-      reason: recentFailures >= 2 ? '连续操作失败，升档 max 深度自愈' : '上轮存在异常，升档 high 精准定位',
+      reason: recoveryEffort === 'ultra'
+        ? '操作失败/卡滞，保持 ultra 终极自愈'
+        : '失败/卡滞，自动升档 max 深度自愈',
     }
   }
 
   // 2. 电脑操控高频续跑轮次（已拿到画面帧且无失败）→
-  //    切 low 极速思考（保持 enable_thinking 连续性，确保 DeepSeek tools 轮次 reasoning_content 不断链触发 400），
-  //    第 3 轮起光标进一步提速至 80ms 疾速档
+  //    **光标速度与思考深度彻底解耦**：
+  //    - baseEffort 为 high/max/ultra：思考强度严格保持原高阶（禁止降档 low），仅光标提速 80~95ms
+  //    - baseEffort 为 low/off：保持 low 极速档
   if ((hasVisualFrame || lastRoundHadComputerUse) && round >= 2) {
+    const fastCursor = round >= 3 ? 80 : 95
+    if (isHighTier) {
+      return {
+        effort: baseEffort,
+        cursorMs: fastCursor,
+        overlayMode: 'turbo',
+        reason: `连续桌面操作稳定，保持 ${baseEffort} 满血思考 + ${fastCursor}ms 疾速光标（解耦）`,
+      }
+    }
     return {
       effort: 'low',
-      cursorMs: round >= 3 ? 80 : 95,
+      cursorMs: fastCursor,
       overlayMode: 'turbo',
       reason: round >= 3
         ? '连续桌面操作稳定，保持 low 极速档 + 80ms 疾速光标'
@@ -111,13 +125,22 @@ export function decideRoundReasoningEffort(input: AdaptiveEffortInput): Adaptive
     }
   }
 
-  // 4. 简短直觉式桌面操作（首轮即快跑）→ 自动切 low 极速响应
+  // 4. 简短直觉式桌面操作（首轮即快跑）→
+  //    高阶思考强度不降智（仅光标提速）；低档才切 low
   if (trimmed.length > 0 && trimmed.length <= 72 && SIMPLE_GUI_RE.test(trimmed)) {
+    if (isHighTier) {
+      return {
+        effort: baseEffort,
+        cursorMs: 105,
+        overlayMode: 'turbo',
+        reason: `简单直觉桌面指令：保持 ${baseEffort} 满血思考，仅光标提速至 105ms`,
+      }
+    }
     return {
       effort: 'low',
       cursorMs: 105,
       overlayMode: 'turbo',
-      reason: '简单直觉桌面指令，首轮即启用 low 极速档',
+      reason: '简单直觉桌面指令，低档启用 low 极速档',
     }
   }
 

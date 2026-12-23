@@ -129,6 +129,7 @@ export function appendHistoryMessages(
           messages.push({
             role: 'assistant',
             content: (msg.content || '') + buildInterruptedToolNote(msg.toolCalls, msg.toolResults),
+            ...(msg.serverToolCalls?.length ? { server_tool_calls: msg.serverToolCalls } : {}),
             ...(needReasoningField ? { reasoning_content: reasoningVal } : {})
           })
           continue
@@ -153,6 +154,7 @@ export function appendHistoryMessages(
           messages.push({
             role: 'assistant',
             content: buildFoldedHistoricalTurnContent(msg),
+            ...(msg.serverToolCalls?.length ? { server_tool_calls: msg.serverToolCalls } : {}),
             ...(needReasoningField
               ? { reasoning_content: capHistoricalReasoning(msg.reasoningContent, 4_000) }
               : {})
@@ -169,6 +171,7 @@ export function appendHistoryMessages(
             function: { name: tc.name, arguments: JSON.stringify(tc.arguments) }
           })),
           // A2' 回传真实 reasoning（原来是空串 —— 空串就是"思维链丢了"，直接 400）
+          ...(msg.serverToolCalls?.length ? { server_tool_calls: msg.serverToolCalls } : {}),
           ...(needReasoningField ? { reasoning_content: reasoningVal } : {})
         })
         // 追加每条 tool 结果作为 tool 角色消息
@@ -194,6 +197,7 @@ export function appendHistoryMessages(
         messages.push({
           role: 'assistant',
           content: msg.content,
+          ...(msg.serverToolCalls?.length ? { server_tool_calls: msg.serverToolCalls } : {}),
           ...(needReasoningField ? { reasoning_content: reasoningVal } : {})
         })
       }

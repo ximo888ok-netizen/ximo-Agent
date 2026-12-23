@@ -161,16 +161,17 @@ export function registerUpdateHandlers(): void {
   ipcMain.handle('update:download', async (event, downloadUrl: string, fallbackUrl?: string) => {
     const doAttempt = async (url: string): Promise<{ success: boolean; filePath?: string }> => {
       const { createWriteStream, unlink, existsSync } = await import('fs')
+      const { mkdir, unlink: unlinkAsync } = await import('fs/promises')
       const https = await import('https')
       const http = await import('http')
       const downloadDir = join(app.getPath('temp'), 'ximo-agent-update')
-      const { mkdir } = await import('fs/promises')
       await mkdir(downloadDir, { recursive: true })
       const fileName = 'XimoAgent-Setup.exe'
       const filePath = join(downloadDir, fileName)
 
+      // 必须 await 删除旧安装包后再建写流，消除 Windows 上 unlink 与 createWriteStream 的并发文件锁竞态
       if (existsSync(filePath)) {
-        unlink(filePath, () => {})
+        await unlinkAsync(filePath).catch(() => {})
       }
 
       return new Promise((resolve, reject) => {
@@ -268,6 +269,10 @@ export function registerUpdateHandlers(): void {
   ipcMain.handle('update:install', async (_event, filePath: string) => {
     const error = await shell.openPath(filePath)
     if (error) throw new Error(error)
+    // 拉起 NSIS 安装包后优雅退出主进程，避免 Windows 提示程序文件被占用无法覆盖安装
+    setTimeout(() => {
+      app.quit()
+    }, 450)
     return { success: true }
   })
 }

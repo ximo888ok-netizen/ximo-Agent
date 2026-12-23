@@ -54,6 +54,8 @@ import { registerNetworkHandlers } from '../../src/main/ipc/network-handlers'
 import { registerUpdateHandlers } from '../../src/main/ipc/update-handlers'
 import { registerVoiceHandlers } from '../../src/main/voice/voice-ipc'
 import { registerInnovationHandlers } from '../../src/main/ipc/innovation-handlers'
+import { registerGitHandlers } from '../../src/main/ipc/git-handlers'
+import { registerEvolutionHandlers } from '../../src/main/ipc/evolution-handlers'
 
 // 注册器函数体内动态 import 的模块引用了 electron-updater（update-handlers），统一打桩
 vi.mock('electron-updater', () => ({ autoUpdater: { on: vi.fn(), checkForUpdates: vi.fn(), quitAndInstall: vi.fn() } }))
@@ -69,6 +71,8 @@ beforeAll(() => {
   registerUpdateHandlers()
   registerVoiceHandlers()
   registerInnovationHandlers()
+  registerGitHandlers()
+  registerEvolutionHandlers()
   return Promise.all([
     import('../../src/main/tools/Browser/WebviewBridge'),
     import('../../src/main/AgentSystemStore'),

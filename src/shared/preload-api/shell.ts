@@ -29,26 +29,23 @@ export const shellApi = {
       ipcRenderer.invoke('clipboard:deleteImages', paths)
   },
   confirm: {
-    // 注意：这里只有推送/应答流（main 侧 chat-stream-handlers win.send('confirm:request') 推送、
-    // ipcRenderer.send('confirm:response') 应答）。曾经还有一个 invoke('confirm:request')
-    // 的请求-响应变体，但 main 侧从未注册对应 handler（调用必抛 No handler）且渲染层从未
-    // 使用 —— 已由 IPC 通道契约测试（tests/integration/ipc-contract.test.ts）判定为死接口移除。
-    onRequest: (callback: (data: { toolName: string; message: string }) => void): (() => void) => {
-      const handler = (_event: unknown, data: { toolName: string; message: string }): void => callback(data)
+    // 推送/应答流携带 requestId，保证多会话并行弹确认时精确路由、不串台
+    onRequest: (callback: (data: { requestId?: string; toolName: string; message: string }) => void): (() => void) => {
+      const handler = (_event: unknown, data: { requestId?: string; toolName: string; message: string }): void => callback(data)
       ipcRenderer.on('confirm:request', handler as never)
       return () => ipcRenderer.removeListener('confirm:request', handler as never)
     },
-    respond: (confirmed: boolean): void => {
-      ipcRenderer.send('confirm:response', confirmed)
+    respond: (confirmed: boolean, requestId?: string): void => {
+      ipcRenderer.send('confirm:response', requestId ? { requestId, confirmed } : confirmed)
     }
   },
   userInput: {
-    onRequest: (callback: (data: { type: 'ask' | 'review'; title: string; content: string }) => void): (() => void) => {
-      const handler = (_event: unknown, data: { type: 'ask' | 'review'; title: string; content: string }): void => callback(data)
+    onRequest: (callback: (data: { requestId?: string; type: 'ask' | 'review'; title: string; content: string }) => void): (() => void) => {
+      const handler = (_event: unknown, data: { requestId?: string; type: 'ask' | 'review'; title: string; content: string }): void => callback(data)
       ipcRenderer.on('user-input:request', handler as never)
       return () => ipcRenderer.removeListener('user-input:request', handler as never)
     },
-    respond: (data: { confirmed: boolean; response?: string }): void => {
+    respond: (data: { requestId?: string; confirmed: boolean; response?: string }): void => {
       ipcRenderer.send('user-input:response', data)
     }
   },

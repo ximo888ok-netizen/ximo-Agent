@@ -9,6 +9,8 @@ import { registerNetworkHandlers } from './ipc/network-handlers'
 import { registerDataHandlers } from './ipc/data-handlers'
 import { registerSystemHandlers } from './ipc/system-handlers'
 import { registerInnovationHandlers } from './ipc/innovation-handlers'
+import { registerGitHandlers } from './ipc/git-handlers'
+import { registerEvolutionHandlers } from './ipc/evolution-handlers'
 import { registerVoiceHandlers } from './voice/voice-ipc'
 import { registerXimoHostCamProtocol } from './host/cam-protocol'
 import { WSL_STREAM_URL, agentWorkspaceManager } from './tools/AgentWorkspace/AgentWorkspaceManager'
@@ -38,6 +40,8 @@ registerUpdateHandlers()
 registerDataHandlers()
 registerSystemHandlers()
 registerInnovationHandlers()
+registerGitHandlers()
+registerEvolutionHandlers()
 registerVoiceHandlers()
 
 // 全局异常兜底，防止未捕获异常导致应用崩溃
@@ -123,6 +127,7 @@ app.on('window-all-closed', () => {
   import('./tools/ComputerUse/PiBridge').then(({ piBridge }) => piBridge.dispose()).catch(() => {})
   import('./ComputerOverlay/overlay-manager').then(({ computerOverlay }) => computerOverlay.dispose()).catch(() => {})
   import('./tools/Terminal/BackgroundProcessManager').then(({ backgroundProcessManager }) => backgroundProcessManager.disposeAll()).catch(() => {})
+  import('./evolution/SleepTimeEngine').then(({ sleepTimeEngine }) => sleepTimeEngine.dispose()).catch(() => {})
   if (process.platform !== 'darwin') {
     app.quit()
   }

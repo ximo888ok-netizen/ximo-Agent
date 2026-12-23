@@ -108,10 +108,11 @@ export class VisionTool implements Tool {
       return this.error(toolCall.id, '需要指定图像来源：请提供 image_url、file_path 或设置 take_screenshot=true')
     }
 
-    // 获取视觉模型配置
-    const apiKey = context?.visionApiKey
-    const baseUrl = context?.visionBaseUrl ?? 'https://api.agnes-ai.cn/v1' // 免费视觉模型，无需理会
-    const model = context?.visionModel ?? 'agnes-2.5-flash'
+    // 获取视觉模型配置：官方 DeepSeek 通道下默认使用原生多模态 deepseek-flash（Flash 看图 → Pro 决策的视觉桥接），保留外部视觉模型回退
+    const officialDeepSeek = /api\.deepseek\.com/i.test(context?.baseUrl || '')
+    const apiKey = officialDeepSeek ? (context?.apiKey || '') : (context?.visionApiKey || '')
+    const baseUrl = officialDeepSeek ? (context?.baseUrl || '') : (context?.visionBaseUrl ?? 'https://api.agnes-ai.cn/v1')
+    const model = officialDeepSeek ? 'deepseek-flash' : (context?.visionModel ?? 'agnes-2.5-flash')
 
     if (!apiKey) {
       return this.error(toolCall.id, '视觉模型 API Key 未配置，请在设置中填写 visionApiKey')
@@ -143,7 +144,7 @@ export class VisionTool implements Tool {
         content: result,
         success: true,
         displayType: 'text',
-        metadata: { model, enableThinking, source: takeScreenshot ? 'screenshot' : imageUrl ? 'url' : 'file' }
+        metadata: { model, enableThinking, officialDeepSeek, source: takeScreenshot ? 'screenshot' : imageUrl ? 'url' : 'file' }
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)

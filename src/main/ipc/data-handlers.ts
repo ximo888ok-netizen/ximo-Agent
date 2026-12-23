@@ -20,8 +20,7 @@ export function registerDataHandlers(): void {
   // ---------- 设置读写 ----------
   ipcMain.handle('settings:load', () => loadSettings())
   ipcMain.handle('settings:save', async (_event, settings: AppSettings) => {
-    await saveSettings(settings)
-    return true
+    return await saveSettings(settings)
   })
 
   // ---------- 对话框 ----------

@@ -53,8 +53,8 @@ export class BrowserClickTool implements Tool {
       // 自动截图
       let screenshot: string | undefined
       try {
-        const buffer = await page.screenshot({ type: 'png', fullPage: false })
-        screenshot = `data:image/png;base64,${buffer.toString('base64')}`
+        const buffer = await page.screenshot({ type: 'jpeg', quality: 88, fullPage: false })
+        screenshot = `data:image/jpeg;base64,${buffer.toString('base64')}`
       } catch { /* 截图失败不影响主流程 */ }
 
       return {

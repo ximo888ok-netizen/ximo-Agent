@@ -72,7 +72,7 @@ function buildPiLookArgs(rootRef: string, opts: { readText?: 'auto' | 'never'; i
     windowRef: rootRef,
     readText: opts.readText ?? 'auto',
     includeImage: opts.includeImage ?? true,
-    maxDimension: opts.maxDimension ?? 1280,
+    maxDimension: opts.maxDimension ?? 1440,
   }
 }
 
@@ -97,7 +97,7 @@ async function canUseDesktopEngine(): Promise<boolean> {
 }
 
 /** Electron 主进程内置 desktopCapturer 真·全屏截图（零外部二进制依赖，远程桌面下同样可用） */
-async function captureViaElectronDesktopCapturer(): Promise<{ screenshot: string; width: number; height: number } | null> {
+async function captureViaElectronDesktopCapturer(highDetail = false): Promise<{ screenshot: string; width: number; height: number } | null> {
   if (customElectronCapture) {
     return customElectronCapture()
   }
@@ -106,12 +106,12 @@ async function captureViaElectronDesktopCapturer(): Promise<{ screenshot: string
     const capturer = electron.desktopCapturer
     if (!capturer || typeof capturer.getSources !== 'function') return null
 
-    let targetW = 1280
-    let targetH = 720
+    let targetW = 1440
+    let targetH = 810
     try {
       const primary = electron.screen?.getPrimaryDisplay?.()
       if (primary?.size?.width && primary?.size?.height) {
-        const scale = Math.min(1, 1280 / Math.max(primary.size.width, primary.size.height))
+        const scale = Math.min(1, 1440 / Math.max(primary.size.width, primary.size.height))
         targetW = Math.max(320, Math.round(primary.size.width * scale))
         targetH = Math.max(240, Math.round(primary.size.height * scale))
       }
@@ -125,11 +125,11 @@ async function captureViaElectronDesktopCapturer(): Promise<{ screenshot: string
     if (!primarySource || primarySource.thumbnail.isEmpty()) return null
 
     const size = primarySource.thumbnail.getSize()
-    const jpegBuf = primarySource.thumbnail.toJPEG(75)
-    if (!jpegBuf || jpegBuf.length === 0) return null
+    const imageBuf = highDetail ? primarySource.thumbnail.toPNG() : primarySource.thumbnail.toJPEG(88)
+    if (!imageBuf || imageBuf.length === 0) return null
 
     return {
-      screenshot: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,
+      screenshot: `data:image/${highDetail ? 'png' : 'jpeg'};base64,${imageBuf.toString('base64')}`,
       width: size.width,
       height: size.height,
     }
@@ -166,6 +166,7 @@ async function resolveNativeHwnd(windowQuery: string): Promise<{ hwnd: string; t
 
 export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
   const windowArg = typeof toolCall.arguments.window === 'string' ? toolCall.arguments.window.trim() : ''
+  const highDetail = toolCall.arguments.highDetail === true
   const errors: string[] = []
 
   // ── 分支 A：指定了 PiBridge 根引用（@wN / @rN）→ 直接携带 rootRef + windowRef 调用 PiBridge look ──
@@ -173,7 +174,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
     try {
       const result = await piBridge.command<Record<string, unknown>>(
         'look',
-        buildPiLookArgs(windowArg, { readText: 'auto', includeImage: true, maxDimension: 1280 }),
+        buildPiLookArgs(windowArg, { readText: 'auto', includeImage: true, maxDimension: 1440 }),
         15_000,
       )
       const image = result?.image
@@ -213,7 +214,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
               height: number
               screenshot: string
               elapsedMs?: number
-            }>('iso_capture', { hwnd: matched.hwnd, maxDim: 1280, quality: 0.72 }, 8_000)
+            }>('iso_capture', { hwnd: matched.hwnd, maxDim: 1440, quality: 0.88 }, 8_000)
             if (cap?.screenshot) {
               return {
                 toolCallId: toolCall.id,
@@ -230,7 +231,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
           }
         }
         try {
-          const cap = (await persistentWin32Worker.call('capture', { hwnd: matched.hwnd, maxDim: 1280, quality: 72 }, 12_000)) as Record<string, unknown> | null
+          const cap = (await persistentWin32Worker.call('capture', { hwnd: matched.hwnd, maxDim: 1440, quality: 88 }, 12_000)) as Record<string, unknown> | null
           if (cap?.ok && typeof cap.screenshot === 'string' && cap.screenshot) {
             return {
               toolCallId: toolCall.id,
@@ -251,7 +252,21 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
     }
   }
 
-  // ── 1. Tier 1：常驻原生 Rust 引擎全屏截图（捕获失败自动平滑降级，绝不 1ms 直接报错） ──
+  // ── 1. Tier 1：高保真优先（highDetail → Electron 无损 PNG 1440px）；否则常驻原生 Rust 引擎全屏截图 ──
+  if (highDetail && !windowArg) {
+    const pngCap = await captureViaElectronDesktopCapturer(true)
+    if (pngCap?.screenshot) {
+      return {
+        toolCallId: toolCall.id,
+        toolName: 'computer_use',
+        content: `## 🖼️ 屏幕截图（${pngCap.width}×${pngCap.height} · 无损 PNG 高清模式）`,
+        success: true,
+        displayType: 'text',
+        screenshot: pngCap.screenshot,
+        metadata: { action: 'screenshot', engine: 'electron-desktop-capturer', highDetail: true, width: pngCap.width, height: pngCap.height },
+      }
+    }
+  }
   if (await canUseDesktopEngine()) {
     try {
       const cap = await desktopEngineBridge.command<{
@@ -261,7 +276,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
         diffScore?: number
         unchanged?: boolean
         elapsedMs?: number
-      }>('capture', { maxDim: 1280, quality: 0.70 }, 8_000)
+      }>('capture', { maxDim: 1440, quality: 0.88 }, 8_000)
 
       if (cap?.screenshot) {
         const lines = [
@@ -296,7 +311,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
 
   // ── 2. Tier 2：Electron 主进程内置 desktopCapturer 真·全屏截图（零外部二进制依赖，不缺 rootRef） ──
   if (!windowArg) {
-    const electronCap = await captureViaElectronDesktopCapturer()
+    const electronCap = await captureViaElectronDesktopCapturer(highDetail)
     if (electronCap?.screenshot) {
       return {
         toolCallId: toolCall.id,
@@ -324,7 +339,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
     if (resolvedRef) {
       const result = await piBridge.command<Record<string, unknown>>(
         'look',
-        buildPiLookArgs(resolvedRef, { readText: 'auto', includeImage: true, maxDimension: 1280 }),
+        buildPiLookArgs(resolvedRef, { readText: 'auto', includeImage: true, maxDimension: 1440 }),
         15_000,
       )
       const image = result?.image
@@ -358,7 +373,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
 
   // ── 4. Tier 4：兜底 Electron 全屏（针对带 window 参数但前序均失败） + 常驻 .NET Win32 全屏 CopyFromScreen ──
   if (windowArg) {
-    const electronCap = await captureViaElectronDesktopCapturer()
+    const electronCap = await captureViaElectronDesktopCapturer(highDetail)
     if (electronCap?.screenshot) {
       return {
         toolCallId: toolCall.id,
@@ -374,7 +389,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
 
   if (process.platform === 'win32') {
     try {
-      const cap = (await persistentWin32Worker.call('screen_capture', { maxDim: 1280, quality: 72 }, 15_000)) as Record<string, unknown> | null
+      const cap = (await persistentWin32Worker.call('screen_capture', { maxDim: 1440, quality: 88 }, 15_000)) as Record<string, unknown> | null
       if (cap?.ok && typeof cap.screenshot === 'string' && cap.screenshot) {
         return {
           toolCallId: toolCall.id,
@@ -428,12 +443,12 @@ export async function doObserve(toolCall: ToolCall): Promise<ToolResult> {
         hwnd
           ? desktopEngineBridge.command<{ width: number; height: number; screenshot: string; elapsedMs?: number }>(
               'iso_capture',
-              { hwnd, maxDim: 1280, quality: 0.72 },
+              { hwnd, maxDim: 1440, quality: 0.88 },
               8_000,
             )
           : desktopEngineBridge.command<{ width: number; height: number; screenshot: string; elapsedMs?: number }>(
               'capture',
-              { maxDim: 1280, quality: 0.70 },
+              { maxDim: 1440, quality: 0.88 },
               8_000,
             ),
         desktopEngineBridge.command<{
@@ -493,7 +508,7 @@ export async function doObserve(toolCall: ToolCall): Promise<ToolResult> {
       const matched = await resolveNativeHwnd(window)
       if (matched) {
         const [cap, tree] = await Promise.all([
-          persistentWin32Worker.call('capture', { hwnd: matched.hwnd, maxDim: 1280, quality: 72 }, 12_000).catch(() => null) as Promise<Record<string, unknown> | null>,
+          persistentWin32Worker.call('capture', { hwnd: matched.hwnd, maxDim: 1440, quality: 88 }, 12_000).catch(() => null) as Promise<Record<string, unknown> | null>,
           persistentWin32Worker.call('uia_tree', { hwnd: matched.hwnd }, 15_000).catch(() => null) as Promise<Record<string, unknown> | null>,
         ])
         const nodes = Array.isArray(tree?.nodes) ? (tree.nodes as EngineUiNode[]) : []
@@ -524,8 +539,8 @@ export async function doObserve(toolCall: ToolCall): Promise<ToolResult> {
     }
 
     const lookArgs = targetRootRef
-      ? buildPiLookArgs(targetRootRef, { readText: 'auto', includeImage: true, maxDimension: 1280 })
-      : { readText: 'auto', includeImage: true, maxDimension: 1280 }
+      ? buildPiLookArgs(targetRootRef, { readText: 'auto', includeImage: true, maxDimension: 1440 })
+      : { readText: 'auto', includeImage: true, maxDimension: 1440 }
 
     const result = await piBridge.command<Record<string, unknown>>('look', lookArgs, 20_000)
     const outline = result?.outline
@@ -571,7 +586,7 @@ export async function doObserve(toolCall: ToolCall): Promise<ToolResult> {
           : (wins.find((w) => w.isFocused) ?? wins[0])
         if (targetWin) {
           const [cap, tree] = await Promise.all([
-            persistentWin32Worker.call('capture', { hwnd: targetWin.hwnd, maxDim: 1280, quality: 72 }, 12_000).catch(() => null) as Promise<Record<string, unknown> | null>,
+            persistentWin32Worker.call('capture', { hwnd: targetWin.hwnd, maxDim: 1440, quality: 88 }, 12_000).catch(() => null) as Promise<Record<string, unknown> | null>,
             persistentWin32Worker.call('uia_tree', { hwnd: targetWin.hwnd }, 15_000).catch(() => null) as Promise<Record<string, unknown> | null>,
           ])
           const nodes = Array.isArray(tree?.nodes) ? (tree.nodes as EngineUiNode[]) : []

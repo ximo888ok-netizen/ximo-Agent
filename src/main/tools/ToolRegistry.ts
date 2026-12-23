@@ -24,6 +24,11 @@ export class ToolRegistry {
     return this.tools.get(name)
   }
 
+  /** 列出全部已注册工具 */
+  getAll(): Tool[] {
+    return Array.from(this.tools.values())
+  }
+
   /** 按名称列表获取工具 */
   getByNames(names: string[]): Tool[] {
     return names.map((n) => this.tools.get(n)).filter((t): t is Tool => t !== undefined)

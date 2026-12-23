@@ -49,4 +49,42 @@ export const innovationsApi = {
     getStats: (): Promise<RouterTelemetryStats> => ipcRenderer.invoke('router:stats'),
     resetStats: (): Promise<RouterTelemetryStats> => ipcRenderer.invoke('router:resetStats'),
   },
+
+  evolution: {
+    status: (): Promise<{
+      totalEpisodes: number
+      pendingEpisodes: number
+      activeFacts: number
+      distilledSkills: number
+      lastRunAt: number | null
+      running: boolean
+    }> => ipcRenderer.invoke('evolution:status'),
+    runNow: (): Promise<{
+      ran: boolean
+      distilledSkillsAdded: number
+      factsAdded: number
+      factsSuperseded: number
+      reason?: string
+    }> => ipcRenderer.invoke('evolution:runNow'),
+    listEpisodes: (): Promise<Array<{
+      id: string
+      timestamp: number
+      mode: Mode
+      task: string
+      rounds: number
+      toolsUsed: string[]
+      errorsRecovered: string[]
+      outcomeSummary: string
+      consolidated?: boolean
+    }>> => ipcRenderer.invoke('evolution:listEpisodes'),
+    listFacts: (): Promise<Array<{
+      id: string
+      mode: Mode
+      subject: string
+      content: string
+      validFrom: number
+      supersededAt?: number
+      confidence: number
+    }>> => ipcRenderer.invoke('evolution:listFacts'),
+  },
 }

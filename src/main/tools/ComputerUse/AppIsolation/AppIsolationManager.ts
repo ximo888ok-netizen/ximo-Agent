@@ -51,7 +51,7 @@ function envToStructuredArgs(op: HarnessOp, env: Record<string, string>): Record
         height: Number(env.XH_H || 600),
       }
     case 'capture':
-      return { hwnd: env.XH_HWND, maxDim: 1280, quality: 72 }
+      return { hwnd: env.XH_HWND, maxDim: 1440, quality: 88 }
     case 'click':
     case 'double_click':
       return {
@@ -117,7 +117,7 @@ async function defaultRunFast(op: HarnessOp, env: Record<string, string> = {}, t
         uia_tree: 'iso_uia_tree',
         uia_act: 'iso_uia_act',
       }
-      const rustArgs = op === 'capture' ? { ...structured, quality: 0.72 } : structured
+      const rustArgs = op === 'capture' ? { ...structured, quality: 0.88 } : structured
       const res = await desktopEngineBridge.command<Record<string, unknown>>(cmdMap[op], rustArgs, timeoutMs)
       return op === 'list' ? (res.windows ?? []) : res
     } catch (e) {

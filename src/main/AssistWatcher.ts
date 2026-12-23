@@ -213,7 +213,7 @@ class AssistWatcherImpl {
       '需要分担时：{"shouldHelp": true, "title": "一句话任务名", "observation": "画面依据（简短）", "proposedTask": "给后台 Agent 的完整任务指令"}',
     ].join('\n')
 
-    // 巡检分类器优先使用低价极速的 deepseek-flash + low 思考强度，避免后台默默烧旗舰推理 Token
+    // 巡检分类器使用官方 DeepSeek Flash（极速响应）但保持高阶思考，零成本顾虑下绝不降智
     const isBuiltInDeepSeek = !settings.activeProviderId || settings.activeProviderId === 'deepseek'
     const classifierModel = isBuiltInDeepSeek ? DS_MODEL_FLASH : settings.model
 
@@ -223,9 +223,9 @@ class AssistWatcherImpl {
         baseUrl: provider.baseUrl,
         model: classifierModel,
         subAgentModel: classifierModel,
-        reasoningEffort: 'low',
-        subAgentReasoningEffort: 'low',
-        subAgentTimeout: 60,
+        reasoningEffort: 'high',
+        subAgentReasoningEffort: 'high',
+        subAgentTimeout: 180,
         mode: 'office',
         autoModeLevel: 'off',
       } as ToolContext,

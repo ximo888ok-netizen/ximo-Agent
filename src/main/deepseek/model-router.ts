@@ -9,7 +9,7 @@
  *    - 429 限流 / 502-504 网关异常 / 超时 → 标记主通道熔断 60s，自动切换至已配置的国产备胎服务商
  */
 
-import type { ApiMessage, AppSettings, Mode, ModelId } from '@shared/types'
+import type { ApiMessage, AppSettings, Mode, ModelId, ReasoningEffort } from '@shared/types'
 import { DS_MODEL_FLASH, DS_MODEL_PRO, normalizeModelId } from '@shared/models'
 import { DEEPSEEK_PROVIDER_ID, resolveActiveProvider, type ResolvedProvider } from './provider'
 import { recordRouteDecision, type RouteCategory } from './router-telemetry'
@@ -20,11 +20,27 @@ export interface RouteDecision {
   category: RouteCategory
   reason: string
   routed: boolean
+  /** 能力路由的最低思考强度（仅升不降；chat-stream-handlers 应用） */
+  minReasoningEffort?: ReasoningEffort
 }
 
 const PRIVACY_REGEX = /(涉密|绝密|机密|仅本地处理|离线脱敏|不要上传|私钥|id_rsa|身份证号|银行卡号|社保号)/i
-const PRO_ESCALATE_REGEX = /(^\/(plan|spec)\b|架构设计|系统重构|根因分析|深度审计|安全审计|形式化证明|并发竞态|死锁排查|性能架构)/i
-const FLASH_ROUTINE_REGEX = /(截图|点击|打开软件|操作桌面|桌面自动|总结一下|翻译成|提取要点|整理纪要|批量处理|巡检|查一下|列一下)/i
+// 视觉 / CUA 桌面操控 — 仅 Flash 原生支持（Pro 无视觉且未训练 CUA），严禁路由给 Pro
+const VISION_CUA_LOCK_REGEX = /(截图|截屏|屏幕|桌面|鼠标|键盘|点击|双击|拖拽|滚动|打开软件|操作电脑|操控电脑|视觉|看图|图片|图像|界面|窗口|GUI|computer\s*use|浏览器截图|表单填写)/i
+// 并行编码探索 / 实时深度联网搜索 — Flash 原生并行工具 + 深度思考搜索 + 多模态
+const PARALLEL_FLASH_LOCK_REGEX = /(并行编码探索|并行探索|并行编码|并行验证|并行排查|best[- ]?of[- ]?n|多方案并行|多路探索|实时深度联网搜索|深度联网搜索|实时搜索|最新资讯|实时行情|联网搜索最新)/i
+// 仅这几类任务才允许能力路由升档至 V4-Pro（max）
+const PRO_ABILITY_REGEX = /(^\/(plan|spec)\b|架构设计|系统重构|跨文件重构|根因分析|深度审计|安全审计|形式化证明|并发竞态|死锁排查|性能架构|1M|百万字|超长文档|长文档|多跳检索|精确检索|高难知识|无检索|形式数学|数学证明|极难算法|复杂算法推导|极难推理)/i
+const FLASH_ROUTINE_REGEX = /(截图|点击|打开软件|操作桌面|桌面自动|总结一下|翻译成|提取要点|整理纪要|批量处理|巡检|查询一下|列一下|查一下|列一下)/i
+
+/** 思考强度排序 — 仅升不降 */
+const EFFORT_RANK: Record<ReasoningEffort, number> = { off: 0, low: 1, high: 2, max: 3, ultra: 4 }
+
+/** 将路由最低强度作为地板应用到用户设置上（仅升不降） */
+export function atLeastEffort(base: ReasoningEffort, floor?: ReasoningEffort): ReasoningEffort {
+  if (!floor) return base
+  return EFFORT_RANK[base] >= EFFORT_RANK[floor] ? base : floor
+}
 
 /** 从消息数组提取最近一条用户纯文本 */
 function extractLastUserText(messages: ApiMessage[]): string {
@@ -198,27 +214,20 @@ export async function routeModelDecision(input: RouteModelInput): Promise<RouteD
     }
   }
 
-  // 3. 内置 DeepSeek 能力/成本自适应分流
-  if (baseProvider.isDeepSeek && cfg.preferFlashForRoutine !== false) {
-    if (PRO_ESCALATE_REGEX.test(lastUser)) {
-      if (requestedModel !== DS_MODEL_PRO) {
-        const reason = '识别为深度架构/规划/根因排查任务，自动升档至 DeepSeek V4 Pro'
-        await recordRouteDecision({
-          category: 'pro_escalate',
-          fromModel: requestedModel,
-          toModel: DS_MODEL_PRO,
-          providerName: baseProvider.name,
-          reason,
-          estimatedSavedCny: 0,
-        })
-        return { provider: baseProvider, model: DS_MODEL_PRO, category: 'pro_escalate', reason, routed: true }
-      }
-    } else if (hasDesktopTools || FLASH_ROUTINE_REGEX.test(lastUser)) {
+  // 3. 内置 DeepSeek 能力分工路由（纯能力胜率，不以省钱降智）
+  if (baseProvider.isDeepSeek) {
+    const visionCuaLock = Boolean(hasDesktopTools) || VISION_CUA_LOCK_REGEX.test(lastUser)
+    const parallelFlashLock = !visionCuaLock && PARALLEL_FLASH_LOCK_REGEX.test(lastUser)
+    const proRequired = !visionCuaLock && !parallelFlashLock && PRO_ABILITY_REGEX.test(lastUser)
+
+    // 3.1 视觉 / CUA 桌面操控 / 并行编码探索 / 实时深度联网搜索 → 锁定 Flash
+    if (visionCuaLock || parallelFlashLock) {
+      const reason = visionCuaLock
+        ? '能力路由：视觉 / 桌面操控 / Computer Use 仅 Flash 原生支持（Pro 无视觉且未训练 CUA），锁定 deepseek-flash'
+        : '能力路由：并行编码探索 / 实时深度联网搜索由 Flash 原生并行工具与深度搜索承接，锁定 deepseek-flash'
+      const minEffort: ReasoningEffort = visionCuaLock ? 'high' : 'max'
       if (requestedModel !== DS_MODEL_FLASH) {
         const saved = estimateFlashSavingsCny(lastUser.length)
-        const reason = hasDesktopTools
-          ? '桌面/GUI 交互任务自动路由至原生多模态 DeepSeek-V4.1-Flash-1214'
-          : '常规巡检/整理任务自动下沉至 DeepSeek-V4.1-Flash-1214 降本提速'
         await recordRouteDecision({
           category: 'flash_offload',
           fromModel: requestedModel,
@@ -227,7 +236,42 @@ export async function routeModelDecision(input: RouteModelInput): Promise<RouteD
           reason,
           estimatedSavedCny: saved,
         })
-        return { provider: baseProvider, model: DS_MODEL_FLASH, category: 'flash_offload', reason, routed: true }
+        return { provider: baseProvider, model: DS_MODEL_FLASH, category: 'flash_offload', reason, routed: true, minReasoningEffort: minEffort }
+      }
+      return { provider: baseProvider, model: requestedModel, category: 'passthrough', reason, routed: false, minReasoningEffort: minEffort }
+    }
+
+    // 3.2 1M 超长文档精确多跳检索 / 无检索高难知识 / 形式数学 / 极难算法推理 → 才允许升档 Pro（max）
+    if (proRequired) {
+      const reason = '能力路由：1M 超长文档精确多跳检索 / 无检索高难知识 / 形式数学 / 极难算法推理，升档 deepseek-v4-pro（max）'
+      if (requestedModel !== DS_MODEL_PRO) {
+        await recordRouteDecision({
+          category: 'pro_escalate',
+          fromModel: requestedModel,
+          toModel: DS_MODEL_PRO,
+          providerName: baseProvider.name,
+          reason,
+          estimatedSavedCny: 0,
+        })
+        return { provider: baseProvider, model: DS_MODEL_PRO, category: 'pro_escalate', reason, routed: true, minReasoningEffort: 'max' }
+      }
+      return { provider: baseProvider, model: requestedModel, category: 'passthrough', reason, routed: false, minReasoningEffort: 'max' }
+    }
+
+    // 3.3 常规巡检/整理/摘要 → Flash（能力分工：非高难任务无需旗舰）
+    if (cfg.preferFlashForRoutine !== false && FLASH_ROUTINE_REGEX.test(lastUser)) {
+      if (requestedModel !== DS_MODEL_FLASH) {
+        const saved = estimateFlashSavingsCny(lastUser.length)
+        const reason = '常规巡检/摘要/翻译任务由 DeepSeek-V4.1-Flash-1214 承接（能力匹配合适）'
+        await recordRouteDecision({
+          category: 'flash_offload',
+          fromModel: requestedModel,
+          toModel: DS_MODEL_FLASH,
+          providerName: baseProvider.name,
+          reason,
+          estimatedSavedCny: saved,
+        })
+        return { provider: baseProvider, model: DS_MODEL_FLASH, category: 'flash_offload', reason, routed: true, minReasoningEffort: 'high' }
       }
     }
   }

@@ -11,8 +11,9 @@ import type { MutableMessage } from '@shared/cache'
 import { toolRegistry } from '@main/tools'
 import { isRecording, appendStep } from '@main/SkillStore'
 import { getCheckpointStore } from '@main/CheckpointStore'
-import { agentConfig, truncateToolResult, sanitizeContent } from './context'
+import { agentConfig, truncateToolResult, sanitizeContent, buildMidConversationInstruction, isLeadingOnlyModel } from './context'
 import type { SingleCallResult, StreamHandlers } from './types'
+import type { ProviderCapabilities } from './provider'
 import { runSupervisionCheck, needsCorrection, buildCorrectionMessage } from './supervisor'
 import type { AgentRoundSnapshot } from './supervisor'
 import { checkPermissions } from './tool-permissions'
@@ -35,6 +36,10 @@ export interface ExecuteToolCallsParams {
   apiKey: string
   baseUrl: string
   computerUseGuard?: ComputerUseGuard
+  /** 上一轮的画面帧（用于双帧视觉差分） */
+  previousVisualFrame?: EphemeralVisualFrame
+  /** 本会话冻结的能力开关（避免读全局 agentConfig 引起并发串台） */
+  capabilities?: ProviderCapabilities
 }
 
 /** 单轮工具执行产出 */
@@ -118,7 +123,7 @@ async function executeActiveCalls(
  * @returns 更新后的 tools 数组及原生多模态模型的最新瞬态画面帧
  */
 export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<ExecuteToolCallsOutcome> {
-  const { result, messages, tools, request, handlers, context, sessionId, round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard } = params
+  const { result, messages, tools, request, handlers, context, sessionId, round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard, previousVisualFrame, capabilities } = params
   const { onChunk, signal } = handlers
 
   // 通知前端：正在执行工具
@@ -135,7 +140,8 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
     tool_calls: result.toolCalls.map((tc) => ({
       id: tc.id, type: 'function',
       function: { name: tc.name, arguments: JSON.stringify(tc.arguments) }
-    }))
+    })),
+    ...(result.serverToolCalls?.length ? { server_tool_calls: result.serverToolCalls } : {})
   }
   if (request.thinkingMode && request.reasoningEffort !== 'off') {
     assistantMsg.reasoning_content = result.reasoningContent ?? ''
@@ -171,16 +177,25 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
           const actionTag = typeof tc.arguments.action === 'string' && tc.arguments.action
             ? `${tc.name}(${tc.arguments.action})`
             : tc.name
-          latestVisualFrame = { dataUrl: url, source: actionTag }
+          const prevUrl = previousVisualFrame?.dataUrl && previousVisualFrame.dataUrl !== url
+            ? previousVisualFrame.dataUrl
+            : undefined
+          latestVisualFrame = {
+            dataUrl: url,
+            ...(prevUrl ? { previousDataUrl: prevUrl } : {}),
+            source: actionTag,
+            highDetail: tc.arguments.highDetail === true
+          }
         }
       }
 
       // 动态工具创建 — 将新工具定义加入 tools 数组
-      if (tc.name === 'create_tool' && toolResult.success && toolResult.metadata?.newToolDefinition) {
+      // Pro（leading-only）不锁定 tools 会逐轮击穿前缀缓存，故 Pro 会话全程保持工具定义不变
+      if (!isLeadingOnlyModel(request.model) && tc.name === 'create_tool' && toolResult.success && toolResult.metadata?.newToolDefinition) {
         updatedTools = [...(updatedTools || []), toolResult.metadata.newToolDefinition as ToolDefinition]
       }
       // MCP 2.0 渐进式按需加载 — 将 mcp_discover 返回的 Schema 动态合并进 tools 数组
-      if (tc.name === 'mcp_discover' && toolResult.success && Array.isArray(toolResult.metadata?.loadedToolDefinitions)) {
+      if (!isLeadingOnlyModel(request.model) && tc.name === 'mcp_discover' && toolResult.success && Array.isArray(toolResult.metadata?.loadedToolDefinitions)) {
         const existingNames = new Set((updatedTools || []).map((t) => t.name))
         const newlyLoaded = (toolResult.metadata.loadedToolDefinitions as ToolDefinition[]).filter(
           (d) => !existingNames.has(d.name)
@@ -225,7 +240,7 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
   if (computerUseGuard && !signal?.aborted) {
     const guardHint = computerUseGuard.recordRound(result.toolCalls, roundToolResults)
     if (guardHint) {
-      messages.push({ role: 'system', content: guardHint })
+      messages.push(buildMidConversationInstruction(request.model, guardHint))
     }
   }
 
@@ -253,8 +268,8 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
     }
     // 兜底超时：即使 runSupervisionCheck 内部超时失效，也不阻塞 Agent Loop 继续
     supervisionResult = await Promise.race([
-      runSupervisionCheck(apiKey, baseUrl, request.model, request.reasoningEffort, snapshot, signal, agentConfig.capabilities),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 45_000))
+      runSupervisionCheck(apiKey, baseUrl, request.model, request.reasoningEffort, snapshot, signal, capabilities ?? agentConfig.capabilities),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 90_000))
     ])
   }
   if (supervisionResult) {
@@ -275,7 +290,7 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
       if (correctionMessage) {
         // 末尾追加（在所有工具结果之后）— Loop 内前缀保持 append-only 稳定；
         // 渲染层持久化该消息后，重建消息列表时可保持位置与字节一致
-        messages.push({ role: 'system', content: correctionMessage })
+        messages.push(buildMidConversationInstruction(request.model, correctionMessage))
       }
     }
 
@@ -295,10 +310,10 @@ export async function executeToolCalls(params: ExecuteToolCallsParams): Promise<
 
   // 持续模式下严禁因 TODO 全勾就剥离工具 —— 后续确定性门控与 Stop Hook 修复仍需调用真实校验/编辑工具！
   if (allTodosDone && !request.persistentMode) {
-    messages.push({
-      role: 'system',
-      content: '所有任务已标记为完成。请基于已有工作成果，直接给出最终总结回复，无需再调用任何工具。'
-    })
+    messages.push(buildMidConversationInstruction(
+      request.model,
+      '所有任务已标记为完成。请基于已有工作成果，直接给出最终总结回复，无需再调用任何工具。'
+    ))
     onChunk({ toolStatus: 'thinking' })
     return { tools: undefined, roundToolResults }
   }

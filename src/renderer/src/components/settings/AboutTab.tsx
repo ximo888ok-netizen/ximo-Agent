@@ -99,11 +99,16 @@ export function AboutTab(): React.ReactElement {
   }
 
   const startDownload = async (downloadUrl: string, fallbackUrl: string, fileSize: number): Promise<void> => {
-    if (!downloadUrl) return
+    const primaryUrl = downloadUrl || fallbackUrl
+    if (!primaryUrl) {
+      setUpdateInfo((prev) => ({ ...prev, error: '发现新版本但未解析到可用安装包下载链接，请前往发布页手动下载' }))
+      setUpdateState('error')
+      return
+    }
     setUpdateState('downloading')
     setProgress({ downloaded: 0, total: fileSize })
     try {
-      const result = await window.api.update.download(downloadUrl, fallbackUrl)
+      const result = await window.api.update.download(primaryUrl, fallbackUrl)
       if (!result.success) {
         setUpdateInfo((prev) => ({ ...prev, error: result.error ?? '下载失败' }))
         setUpdateState('error')

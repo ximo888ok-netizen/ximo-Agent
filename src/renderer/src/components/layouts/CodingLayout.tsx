@@ -94,14 +94,22 @@ export function CodingLayout(): React.ReactElement {
   // 任务执行状态
   return (
     <div className={`flex min-h-0 flex-1 flex-col chat-fs-${fontSize}`}>
-      {/* 顶部状态栏 — 项目 / 分支 / 一键运行 / 模型 / Token / 耗时（原空态专用，现改为会话态常驻，两条栏合一） */}
+      {/* 顶部状态栏 — 项目 / 分支 / 一键运行 / 模型 / Token / 实时执行耗时 */}
       <SessionBar
         projectPath={projectPath}
         model={modelLabel}
         tokenCount={streamingTokens}
-        sessionStartTime={conversation?.createdAt ?? Date.now()}
+        activeStreamStartedAt={activeStreamStartedAt}
+        isStreaming={isStreamingThis}
         toolCalls={streamingToolCalls}
-        onRunProject={() => sendMessage('请帮我运行当前项目。先检查 package.json 中的 scripts，然后执行启动命令。', { skipNetworkHint: true })}
+        onRunProject={() => {
+          useStore.getState().setRightPanelCollapsed(false)
+          window.dispatchEvent(new CustomEvent('ximo:coding-open-tab', { detail: { tab: 'terminal', autoRun: true } }))
+        }}
+        onCreateWorktree={() => {
+          useStore.getState().setRightPanelCollapsed(false)
+          window.dispatchEvent(new CustomEvent('ximo:coding-open-tab', { detail: { tab: 'changes', openWorktreeModal: true } }))
+        }}
       />
 
       <div className="flex min-h-0 flex-1">

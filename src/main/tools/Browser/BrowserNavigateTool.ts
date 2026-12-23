@@ -51,15 +51,15 @@ export class BrowserNavigateTool implements Tool {
       mgr.setHeadless(headless)
       if (context) {
         mgr.setIdleTimeout(context.browserIdleTimeout ?? 5)
-        mgr.setViewport(context.browserViewportWidth ?? 1280, context.browserViewportHeight ?? 800)
+        mgr.setViewport(context.browserViewportWidth ?? 1440, context.browserViewportHeight ?? 900)
       }
       const page = await mgr.getPageForUrl(url)
       const title = await page.title()
 
       let screenshot: string | undefined
       try {
-        const buffer = await page.screenshot({ type: 'png', fullPage: false })
-        screenshot = `data:image/png;base64,${buffer.toString('base64')}`
+        const buffer = await page.screenshot({ type: 'jpeg', quality: 88, fullPage: false })
+        screenshot = `data:image/jpeg;base64,${buffer.toString('base64')}`
       } catch { /* 截图失败不影响主流程 */ }
 
       return {

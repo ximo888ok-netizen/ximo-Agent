@@ -57,7 +57,7 @@ export async function loadSettings(): Promise<AppSettings> {
   return { ...DEFAULT_SETTINGS }
 }
 
-export async function saveSettings(settings: AppSettings): Promise<void> {
+export async function saveSettings(settings: AppSettings): Promise<boolean> {
   try {
     await ensureDir()
     // 加密敏感字段并写入 secure.enc
@@ -99,8 +99,10 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
         await atomicWriteFile(settingsFile, JSON.stringify(settings, null, 2))
       }
     }
+    return true
   } catch (e) {
     console.error('保存设置失败：', e)
+    return false
   }
 }
 

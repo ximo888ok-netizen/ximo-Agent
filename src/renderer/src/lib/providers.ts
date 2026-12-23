@@ -5,8 +5,8 @@ import type { AppSettings, ProviderConfig } from '@shared/types'
 /** 内置 DeepSeek 服务商 ID（与主进程 provider.ts 保持一致） */
 export const DEEPSEEK_PROVIDER_ID = 'deepseek'
 
-/** DeepSeek-V4 系列上下文窗口（tokens） */
-export const DEEPSEEK_CONTEXT_WINDOW = 1_000_000
+/** DeepSeek-V4 系列上下文窗口（tokens，官方 1M = 1,048,576） */
+export const DEEPSEEK_CONTEXT_WINDOW = 1_048_576
 
 /** 自定义服务商缺省上下文窗口 */
 const DEFAULT_CUSTOM_CONTEXT_WINDOW = 131_072

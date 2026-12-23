@@ -12,6 +12,7 @@ import {
   type RequestedShell,
 } from './ShellDetector'
 import { backgroundProcessManager } from './BackgroundProcessManager'
+import { inspectCommandSandboxSafety, sanitizeChildEnv } from '@main/security/WindowsSandboxGuard'
 
 export { CommandWhitelist } from './CommandWhitelist'
 
@@ -82,7 +83,11 @@ export class TerminalExecTool implements Tool {
       return this.error(toolCall.id, '缺少 command 参数')
     }
 
-    // 分段安全白名单检查
+    // 分段安全白名单检查 + Windows 进程沙箱高危/凭据防越界预检
+    const sandboxCheck = inspectCommandSandboxSafety(command)
+    if (!sandboxCheck.safe) {
+      return this.error(toolCall.id, `${sandboxCheck.reason}\n\n命令已被进程沙箱拦截。`)
+    }
     const check = await CommandWhitelist.isAllowed(command)
     if (!check.allowed) {
       return this.error(toolCall.id, `${check.reason}\n\n命令已拦截。如需执行此命令，请联系管理员或手动在终端执行。`)
@@ -99,7 +104,8 @@ export class TerminalExecTool implements Tool {
     }
 
     const chosenShell = chooseShellForCommand(command, requestedShell)
-    const spawnSpec = buildShellSpawnSpec(command, chosenShell)
+    const rawSpawnSpec = buildShellSpawnSpec(command, chosenShell)
+    const spawnSpec = { ...rawSpawnSpec, env: sanitizeChildEnv(rawSpawnSpec.env) }
 
     onChunk?.({ toolStatus: 'calling', toolName: 'terminal_exec' })
 

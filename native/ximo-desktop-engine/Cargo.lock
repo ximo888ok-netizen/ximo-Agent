@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "ximo-desktop-engine"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "base64",
  "serde",

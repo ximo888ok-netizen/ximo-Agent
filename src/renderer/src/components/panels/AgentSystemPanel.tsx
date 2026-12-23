@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { X, Monitor, CalendarClock, Bot, AlertCircle, CheckCircle2, Server, Users } from 'lucide-react'
 import { useStore } from '@renderer/store/useStore'
-import type { AgentDefinition, AgentInstance, AgentMode, AgentTeamRun } from '@shared/agent-definition'
+import type { AgentDefinition, AgentInstance, AgentMode, AgentTeamRun, AgentTeamStrategy } from '@shared/agent-definition'
 import type { AgentSchedule, ScheduleDraft } from '@shared/agent-schedule'
 import { InstancesTab } from './AgentSystemPanel/InstancesTab'
 import { SchedulesTab } from './AgentSystemPanel/SchedulesTab'
@@ -144,8 +144,8 @@ export function AgentSystemPanel(): React.ReactElement | null {
 
   const handleStartTeamRun = useCallback(async (draft: {
     title: string
-    strategy: 'pipeline' | 'parallel'
-    steps: Array<{ agentId: string; task: string; outputKey?: string }>
+    strategy: AgentTeamStrategy
+    steps: Array<{ agentId: string; task: string; outputKey?: string; dependsOn?: string[] }>
   }): Promise<void> => {
     setStarting(true)
     setError(null)

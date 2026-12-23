@@ -9,8 +9,9 @@
 import type { ChatRequest, ToolDefinition } from '@shared/types'
 import type { MutableMessage } from '@shared/cache'
 import { callDeepSeekStream } from './api'
-import { agentConfig } from './context'
+import { agentConfig, buildMidConversationInstruction } from './context'
 import type { StreamHandlers } from './types'
+import type { ProviderCapabilities } from './provider'
 
 /** 构建工具文本目录（~300 tokens 替代 ~15000 tokens 的完整 schema） */
 function buildToolCatalog(tools: ToolDefinition[]): string {
@@ -51,7 +52,8 @@ export async function runPlanningPhase(
   request: ChatRequest,
   messages: MutableMessage[],
   tools: ToolDefinition[],
-  handlers: StreamHandlers
+  handlers: StreamHandlers,
+  caps?: ProviderCapabilities
 ): Promise<ToolDefinition[] | null> {
   const catalog = buildToolCatalog(tools)
 
@@ -69,10 +71,10 @@ export async function runPlanningPhase(
     '这是规划阶段，不要调用工具。保持精简。'
   ].join('\n')
 
-  // 规划调用使用独立消息副本，不污染主消息前缀
+  // 规划调用使用独立消息副本，不污染主消息前缀；Pro 为 leading-only，中途 system 改用结构化 user 指令
   const planMessages: MutableMessage[] = [
     ...messages,
-    { role: 'system', content: planPrompt }
+    buildMidConversationInstruction(request.model, planPrompt)
   ]
 
   handlers.onChunk({ toolStatus: 'thinking', toolName: 'planning' })
@@ -80,7 +82,7 @@ export async function runPlanningPhase(
   const result = await callDeepSeekStream(
     apiKey, baseUrl, request.model, planMessages, undefined,
     request.thinkingMode, request.reasoningEffort, request.temperature,
-    request.maxTokens, handlers, agentConfig.capabilities
+    request.maxTokens, handlers, caps ?? agentConfig.capabilities
   )
 
   if (result.finishReason === 'error' || !result.content) return null
@@ -99,10 +101,10 @@ export async function runPlanningPhase(
       ? { reasoning_content: result.reasoningContent ?? '' }
       : {})
   })
-  messages.push({
-    role: 'system',
-    content: '以上是你的任务规划。现在按计划执行，只使用你选定的工具。不要重复规划，直接开始。'
-  })
+  messages.push(buildMidConversationInstruction(
+    request.model,
+    '以上是你的任务规划。现在按计划执行，只使用你选定的工具。不要重复规划，直接开始。'
+  ))
 
   return filtered
 }
@@ -165,7 +167,8 @@ export async function runTaskIntentAnalysis(
   baseUrl: string,
   request: ChatRequest,
   messages: MutableMessage[],
-  handlers: StreamHandlers
+  handlers: StreamHandlers,
+  caps?: ProviderCapabilities
 ): Promise<void> {
   const lastUserMsg = messages.filter(m => m.role === 'user').pop()
   if (!lastUserMsg || !lastUserMsg.content) return
@@ -182,7 +185,7 @@ export async function runTaskIntentAnalysis(
     const result = await callDeepSeekStream(
       apiKey, baseUrl, request.model, analysisMessages, undefined,
       request.thinkingMode, request.reasoningEffort, request.temperature,
-      4096, handlers, agentConfig.capabilities
+      4096, handlers, caps ?? agentConfig.capabilities
     )
 
     if (result.finishReason === 'error' || !result.content) return
@@ -210,7 +213,7 @@ export async function runTaskIntentAnalysis(
       '请基于以上分析执行任务。每一步工作都应指向满足验收标准。遇到约束/风险时主动规避或上报。'
     ].filter(Boolean).join('\n')
 
-    messages.push({ role: 'system', content: intentSummary })
+    messages.push(buildMidConversationInstruction(request.model, intentSummary))
   } catch {
     // 分析失败不阻塞主流程
   }

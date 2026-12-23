@@ -69,8 +69,14 @@ describe('DEFAULT_SETTINGS', () => {
     expect(DEFAULT_SETTINGS.recentProjects).toEqual([])
   })
 
-  it('subAgent 默认模型为 flash', () => {
+  it('subAgent 默认模型为 flash，超时 180s，满血思考强度 max', () => {
     expect(DEFAULT_SETTINGS.subAgentModel).toBe('deepseek-flash')
+    expect(DEFAULT_SETTINGS.subAgentTimeout).toBe(180)
+    expect(DEFAULT_SETTINGS.subAgentReasoningEffort).toBe('max')
+  })
+
+  it('默认关闭 Phase-0 盲剪规划轮（planningEnabled=false）', () => {
+    expect(DEFAULT_SETTINGS.planningEnabled).toBe(false)
   })
 
   it('上下文压缩参数有合理默认值', () => {
@@ -83,8 +89,8 @@ describe('DEFAULT_SETTINGS', () => {
     expect(DEFAULT_SETTINGS.browserHeadless).toBe(true)
   })
 
-  it('默认视口 1280x800', () => {
-    expect(DEFAULT_SETTINGS.browserViewportWidth).toBe(1280)
-    expect(DEFAULT_SETTINGS.browserViewportHeight).toBe(800)
+  it('默认视口 1440x900（高清网页截图）', () => {
+    expect(DEFAULT_SETTINGS.browserViewportWidth).toBe(1440)
+    expect(DEFAULT_SETTINGS.browserViewportHeight).toBe(900)
   })
 })

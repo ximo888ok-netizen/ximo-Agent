@@ -109,9 +109,11 @@ export function UpdateModal({ ready }: { ready: boolean }): React.ReactElement |
     }
   }, [autoCheckEnabled, ignoredVersion])
 
-  // 启动完成后延迟 3.5s 自动检测，此后每 6 小时后台检测一次
+  const settingsLoaded = Boolean(settings)
+
+  // 启动完成后延迟 3.5s 自动检测，此后每 6 小时后台检测一次（只依赖布尔开关，避免改其他设置反复重置定时器请求接口）
   useEffect(() => {
-    if (!ready || !settings || !autoCheckEnabled) return
+    if (!ready || !settingsLoaded || !autoCheckEnabled) return
     const initTimer = window.setTimeout(() => {
       void runSilentCheck()
     }, INITIAL_CHECK_DELAY_MS)
@@ -123,7 +125,7 @@ export function UpdateModal({ ready }: { ready: boolean }): React.ReactElement |
       window.clearTimeout(initTimer)
       window.clearInterval(periodicTimer)
     }
-  }, [ready, settings, autoCheckEnabled, runSilentCheck])
+  }, [ready, settingsLoaded, autoCheckEnabled, runSilentCheck])
 
   // 订阅下载进度 / 镜像切换 / 完成事件（弹窗打开或后台下载期间保持监听，下完自动弹回提示安装）
   useEffect(() => {

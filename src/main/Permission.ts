@@ -60,11 +60,41 @@ export const CODING_DEFAULT_CONFIG: PermissionConfig = {
     // 视觉分析 — 只读（读图片走视觉模型），与 file_read/web_fetch 同级；
     // 此前未列入任何 allow → 回退保守 ask，导致读图也要审批
     { tool: 'vision_analyze' },
-    // Office 文档读取 — 只读类 action 放行（replace 写文件 → 见 ask 列表）
+    // Office 文档只读操作放行（set/add/remove/replace 写文件按 ask 处理）
     { tool: 'office_docs', subject: 'read' },
+    { tool: 'office_docs', subject: 'get' },
+    { tool: 'office_docs', subject: 'query' },
+    { tool: 'office_docs', subject: 'view' },
+    { tool: 'office_docs', subject: 'validate' },
+    { tool: 'office_docs', subject: 'dump' },
+    { tool: 'office_docs', subject: 'help' },
     { tool: 'office_docs', subject: 'info' },
     { tool: 'office_docs', subject: 'sheets' },
     { tool: 'office_docs', subject: 'convert' },
+    // 语义 LSP / RepoMap / Worktree / PTC 编排（内部二次鉴权）/ WebMCP / 运行态浏览器与网络观测
+    { tool: 'code_lsp' },
+    { tool: 'repo_map' },
+    { tool: 'git_worktree', subject: 'list' },
+    { tool: 'ptc_exec' },
+    { tool: 'webmcp_bridge' },
+    { tool: 'browser_navigate' },
+    { tool: 'browser_screenshot' },
+    { tool: 'browser_click' },
+    { tool: 'browser_type' },
+    { tool: 'browser_get_content' },
+    { tool: 'browser_network' },
+    { tool: 'network_capture' },
+    { tool: 'storage_inspect' },
+    // 设计活体画布与真视觉验收
+    { tool: 'canvas_artboard' },
+    { tool: 'design_visual_verify' },
+    { tool: 'design_color' },
+    { tool: 'design_style' },
+    { tool: 'design_template' },
+    { tool: 'design_component' },
+    // 办公文档解析与数据分析只读剖析
+    { tool: 'doc_parse' },
+    { tool: 'data_analyst', subject: 'inspect' },
     // 联网缓存/调研、记忆写入、技能调用 — 无外部副作用（写的是自有数据目录）。
     // 此前未列入 allow → 回退 ask；主机侧无人值守（fail-closed）下这些工具
     // 形同虚设，且白占上下文、诱导模型尝试后必然失败
@@ -212,11 +242,35 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     // 视觉分析 — 只读（读图片走视觉模型），与 file_read/web_fetch 同级；
     // 此前未列入任何 allow → 回退保守 ask，导致读图也要审批
     { tool: 'vision_analyze' },
-    // Office 文档读取 — 只读类 action 放行（replace 写文件 → 见 ask 列表）
+    // Office 文档只读操作放行（写操作按 ask 处理）
     { tool: 'office_docs', subject: 'read' },
+    { tool: 'office_docs', subject: 'get' },
+    { tool: 'office_docs', subject: 'query' },
+    { tool: 'office_docs', subject: 'view' },
+    { tool: 'office_docs', subject: 'validate' },
+    { tool: 'office_docs', subject: 'dump' },
+    { tool: 'office_docs', subject: 'help' },
     { tool: 'office_docs', subject: 'info' },
     { tool: 'office_docs', subject: 'sheets' },
     { tool: 'office_docs', subject: 'convert' },
+    // 浏览器观测与交互 + WebMCP 原生协议 + PTC 编排（内部二次鉴权）
+    { tool: 'browser_navigate' },
+    { tool: 'browser_screenshot' },
+    { tool: 'browser_click' },
+    { tool: 'browser_type' },
+    { tool: 'browser_get_content' },
+    { tool: 'webmcp_bridge' },
+    { tool: 'ptc_exec' },
+    // 设计活体画布与真视觉验收
+    { tool: 'canvas_artboard' },
+    { tool: 'design_visual_verify' },
+    { tool: 'design_color' },
+    { tool: 'design_style' },
+    { tool: 'design_template' },
+    { tool: 'design_component' },
+    // 办公文档解析与数据分析只读剖析
+    { tool: 'doc_parse' },
+    { tool: 'data_analyst', subject: 'inspect' },
     // 浏览器语义化 API（阶段 D1）— 与 coding 同级
     { tool: 'browser', subject: 'navigate' },
     { tool: 'browser', subject: 'extract' },
@@ -253,7 +307,6 @@ export const OFFICE_DEFAULT_CONFIG: PermissionConfig = {
     { tool: 'multi_edit' },
     { tool: 'file_delete' },
     { tool: 'move_file' },
-    { tool: 'act_ui' },
     { tool: 'code_execute' },
     { tool: 'browser', subject: 'eval' },
     { tool: 'code_format' },
@@ -344,7 +397,9 @@ export function extractSubject(toolName: string, args: Record<string, unknown>):
     case 'desktop':
       return (args.action as string) || ''
     case 'office_docs':
-      // 读类（read/info/sheets）放行、写类（replace）审批 — 按 action 分级
+    case 'git_worktree':
+    case 'data_analyst':
+      // 按 action 分级放行/审批
       return (args.action as string) || ''
     case 'browser':
       // 语义化动作分级：navigate/extract/screenshot/click/type 放行、eval 审批

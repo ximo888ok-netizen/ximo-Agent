@@ -31,4 +31,10 @@ export interface SingleCallResult {
   error?: string
   /** C1 emitted 标志 — 是否已有 content/reasoning/tool_call 输出（用于零输出重放决策） */
   emitted?: boolean
+  /** 内容安全拒答标识（finish_reason=content_filter / refusal / delta.refusal） */
+  refusal?: string
+  /** 官方联网工具 multi-turn 需要原样回传的 server_tool_calls */
+  serverToolCalls?: unknown[]
+  /** 官方 title:{enabled:true} 返回的会话标题（免费，随响应返回） */
+  title?: string
 }

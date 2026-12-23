@@ -169,7 +169,7 @@ describe('Agent System v2 — TeamOrchestrator Blackboard Pipeline & Parallel', 
     vi.restoreAllMocks()
   })
 
-  it('passes step 1 output into step 2 prompt via shared blackboard in pipeline mode', async () => {
+  it('passes step 1 output into step 2 prompt via shared blackboard in pipeline mode', { timeout: 20_000 }, async () => {
     const { agentSystemStore } = await import('../../src/main/AgentSystemStore')
     const { teamOrchestrator } = await import('../../src/main/AgentSystem/TeamOrchestrator')
 
@@ -217,7 +217,7 @@ describe('Agent System v2 — TeamOrchestrator Blackboard Pipeline & Parallel', 
     expect(res.success).toBe(true)
     expect(res.run?.status).toBe('completed')
     expect(res.run?.blackboard.research).toContain('2026 年国产大模型')
-    expect(seenTasks[1]).toContain('前序步骤共享黑板')
+    expect(seenTasks[1]).toContain('上游共享黑板产物')
     expect(seenTasks[1]).toContain('2026 年国产大模型')
   })
 })

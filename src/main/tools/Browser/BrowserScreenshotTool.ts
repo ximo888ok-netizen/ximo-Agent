@@ -12,7 +12,8 @@ export class BrowserScreenshotTool implements Tool {
       type: 'object',
       properties: {
         selector: { type: 'string', description: '可选 CSS 选择器，截取特定元素', default: '' },
-        fullPage: { type: 'boolean', description: '是否截取整个页面，默认 false', default: false }
+        fullPage: { type: 'boolean', description: '是否截取整个页面，默认 false', default: false },
+        highDetail: { type: 'boolean', description: '密集文字/代码界面：输出无损 PNG（默认 JPEG 质量 88）', default: false }
       },
       required: []
     }
@@ -21,6 +22,7 @@ export class BrowserScreenshotTool implements Tool {
   async execute(toolCall: ToolCall, onChunk?: (chunk: StreamChunk) => void, _signal?: AbortSignal): Promise<ToolResult> {
     const selector = (toolCall.arguments.selector as string) || ''
     const fullPage = (toolCall.arguments.fullPage as boolean) || false
+    const highDetail = toolCall.arguments.highDetail === true
     onChunk?.({ toolStatus: 'calling', toolName: 'browser_screenshot' })
 
     try {
@@ -34,28 +36,29 @@ export class BrowserScreenshotTool implements Tool {
             content: `内嵌浏览器截图已生成（约 ${sizeKB} KB）。`,
             success: true, displayType: 'text',
             screenshot: dataUrl,
-            metadata: { sizeKB, embedded: true }
+            metadata: { sizeKB, embedded: true, highDetail }
           }
         }
         return this.error(toolCall.id, '内嵌浏览器截图失败')
       }
 
-      // 回退到 Playwright
+      // 回退到 Playwright — 默认 JPEG 88，highDetail 输出无损 PNG
       const page = await BrowserManager.getInstance().getPage()
       let buffer: Buffer
       if (selector) {
         const el = page.locator(selector).first()
-        buffer = await el.screenshot({ type: 'png' })
+        buffer = await el.screenshot(highDetail ? { type: 'png' } : { type: 'jpeg', quality: 88 })
       } else {
-        buffer = await page.screenshot({ type: 'png', fullPage })
+        buffer = await page.screenshot(highDetail ? { type: 'png', fullPage } : { type: 'jpeg', quality: 88, fullPage })
       }
-      const dataUrl = `data:image/png;base64,${buffer.toString('base64')}`
+      const mime = highDetail ? 'png' : 'jpeg'
+      const dataUrl = `data:image/${mime};base64,${buffer.toString('base64')}`
       return {
         toolCallId: toolCall.id, toolName: 'browser_screenshot',
         content: `页面截图已生成（${(buffer.length / 1024).toFixed(1)} KB）。${dataUrl.slice(0, 100)}...`,
         success: true, displayType: 'text',
         screenshot: dataUrl,
-        metadata: { sizeKB: (buffer.length / 1024).toFixed(1) }
+        metadata: { sizeKB: (buffer.length / 1024).toFixed(1), highDetail }
       }
     } catch (e) {
       return this.error(toolCall.id, `截图失败：${cleanBrowserError((e as Error).message)}`)

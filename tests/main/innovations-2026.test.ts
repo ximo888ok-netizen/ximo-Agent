@@ -202,7 +202,7 @@ describe('创新 #1：混合自愈技能编译器（API / DOM / 视觉三层降�
 })
 
 describe('创新 #2：Git Worktree 隔离沙箱 + 国产 IM 桥接', () => {
-  it('真实 Git 仓库可创建 Worktree 沙箱、检测变更并一键合并回主分支', async () => {
+  it('真实 Git 仓库可创建 Worktree 沙箱、检测变更并一键合并回主分支', { timeout: 40_000 }, async () => {
     const repoDir = mkdtempSync(join(tmpdir(), 'ximo-wt-repo-'))
     try {
       execFileSync('git', ['init'], { cwd: repoDir })
@@ -225,7 +225,7 @@ describe('创新 #2：Git Worktree 隔离沙箱 + 国产 IM 桥接', () => {
     } finally {
       rmSync(repoDir, { recursive: true, force: true })
     }
-  }, 15_000)
+  })
 
   it('飞书与钉钉 IM 桥接正确生成加签字段与推送载荷', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = []

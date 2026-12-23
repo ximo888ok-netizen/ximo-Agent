@@ -1,7 +1,7 @@
 import type { ChatRequest, ToolDefinition, ToolContext } from '@shared/types'
 import { getCheckpointStore } from '@main/CheckpointStore'
-import { callDeepSeekStream, isTransientRetryableError, sleepWithAbort, type EphemeralVisualFrame } from './api'
-import { agentConfig } from './context'
+import { callDeepSeekStream, isTransientRetryableError, sleepWithAbort, type EphemeralVisualFrame, type RequestProtocolOptions } from './api'
+import { agentConfig, isLeadingOnlyModel } from './context'
 import type { StreamHandlers } from './types'
 import type { ProviderCapabilities } from './provider'
 import {
@@ -27,6 +27,17 @@ import {
   PersistentSessionTracker,
 } from './persistent-loop'
 import { runProjectStopHooks } from './persistent-stop-hook'
+import { runRedTeamStopAudit, buildRedTeamCorrectionMessage } from './supervisor'
+
+/** 懒加载 Sleep-Time Compute 引擎 — 避免在测试/无 Electron 环境中模块加载阶段访问 userData 路径 */
+async function loadSleepTimeEngine(): Promise<typeof import('@main/evolution/SleepTimeEngine').sleepTimeEngine | null> {
+  try {
+    const mod = await import('@main/evolution/SleepTimeEngine')
+    return mod.sleepTimeEngine
+  } catch {
+    return null
+  }
+}
 
 // ---------- 上下文超限识别与预检预算 ----------
 
@@ -78,7 +89,14 @@ export async function agentLoop(
   handlers: StreamHandlers,
   context?: ToolContext,
   sessionId?: string,
-  sessionOverrides?: { contextWindow?: number; capabilities?: ProviderCapabilities }
+  sessionOverrides?: {
+    contextWindow?: number
+    capabilities?: ProviderCapabilities
+    maxToolRounds?: number
+    planningEnabled?: boolean
+    /** Swarm v3：每轮开始前拉取来自主控/用户的实时纠偏指令（中途不杀实例直接转向） */
+    consumeSteeringMessages?: () => string[]
+  }
 ): Promise<void> {
   const { onChunk, signal } = handlers
 
@@ -88,10 +106,15 @@ export async function agentLoop(
     return
   }
 
-  // 按本会话独立冻结一份 agentConfig 快照（优先采用调用方显式传入的 sessionOverrides，彻底根治多会话并发覆盖全局 contextWindow/capabilities）
+  // 通知 Sleep-Time Compute 引擎当前有活跃前台交互，推迟后台反思蒸馏（懒加载容错）
+  void loadSleepTimeEngine().then((engine) => engine?.touchActivity()).catch(() => {})
+
+  // 按本会话独立冻结一份 agentConfig 快照（优先采用调用方显式传入的 sessionOverrides，彻底根治多会话/多子 Agent 并发覆盖全局配置）
   const loopCfg = {
     ...agentConfig,
     ...(sessionOverrides?.contextWindow !== undefined ? { contextWindow: sessionOverrides.contextWindow } : {}),
+    ...(sessionOverrides?.maxToolRounds !== undefined ? { maxToolRounds: sessionOverrides.maxToolRounds } : {}),
+    ...(sessionOverrides?.planningEnabled !== undefined ? { planningEnabled: sessionOverrides.planningEnabled } : {}),
     capabilities: { ...(sessionOverrides?.capabilities ?? agentConfig.capabilities) },
   }
 
@@ -118,7 +141,8 @@ export async function agentLoop(
       content: m.content,
       ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
       ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
-      ...(m.reasoning_content !== undefined ? { reasoning_content: m.reasoning_content } : {})
+      ...(m.reasoning_content !== undefined ? { reasoning_content: m.reasoning_content } : {}),
+      ...(m.server_tool_calls !== undefined ? { server_tool_calls: m.server_tool_calls } : {})
     }))
   ]
 
@@ -128,8 +152,9 @@ export async function agentLoop(
   // planningEnabled 由 settings 注入（chat-handler → request 无此字段，从 agentConfig 读取）
   const lastUserMsg = messages.filter(m => m.role === 'user').pop()
   const userMsgLen = lastUserMsg?.content?.length ?? 0
-  if (loopCfg.planningEnabled && tools && tools.length > 5 && userMsgLen > 30 && !signal?.aborted) {
-    const filtered = await runPlanningPhase(apiKey, baseUrl, request, messages, tools, handlers)
+  // 规划轮仅对支持 in-history system 的模型启用；Pro（leading-only）禁用以免中途 system/tools 变更失效
+  if (loopCfg.planningEnabled && !isLeadingOnlyModel(request.model) && tools && tools.length > 5 && userMsgLen > 30 && !signal?.aborted) {
+    const filtered = await runPlanningPhase(apiKey, baseUrl, request, messages, tools, handlers, loopCfg.capabilities)
     if (filtered && filtered.length > 0) {
       tools = filtered
     }
@@ -139,7 +164,7 @@ export async function agentLoop(
   // 在规划阶段之前，先深度分析用户真实需求、验收标准、约束与风险
   // 分析结果注入 messages 作为执行上下文，让后续每轮工作都锚定于真实意图
   if (request.longTask && !signal?.aborted) {
-    await runTaskIntentAnalysis(apiKey, baseUrl, request, messages, handlers)
+    await runTaskIntentAnalysis(apiKey, baseUrl, request, messages, handlers, loopCfg.capabilities)
   }
 
   // 监督审查 — ultra 思考强度时启用
@@ -155,6 +180,7 @@ export async function agentLoop(
   // 长程 Computer Use 停滞保护 + 原生多模态瞬态画面帧 + 自适应思考强度追踪
   const computerUseGuard = new ComputerUseGuard()
   let pendingVisualFrame: EphemeralVisualFrame | undefined
+  let lastVisualFrame: EphemeralVisualFrame | undefined
   let lastRoundHadComputerUse = false
   let anyComputerUseInSession = false
   let recentFailures = 0
@@ -167,9 +193,20 @@ export async function agentLoop(
 
   // ── 持续模式（Codex Persistent Mode）协议注入 + 证据账本初始化 ──
   const isPersistent = Boolean(request.persistentMode)
-  const persistentIdleOptions = isPersistent
-    ? { firstTokenMs: 180_000, streamIdleMs: 120_000 }
+  const deepEffort = request.reasoningEffort === 'max' || request.reasoningEffort === 'ultra'
+  const persistentIdleOptions = isPersistent || deepEffort
+    ? { firstTokenMs: 240_000, streamIdleMs: 150_000 }
     : undefined
+
+  // 官方 DeepSeek 协议扩展（native web tools / latest_reminder / user_id / title / 原生图片）
+  const protocolOptions: RequestProtocolOptions = {
+    contextWindow,
+    nativeWebTools: request.nativeWebTools,
+    latestReminder: request.latestReminder,
+    userId: request.userId,
+    title: request.titleEnabled,
+    nativeImages: request.nativeImages,
+  }
   const persistentTracker = isPersistent ? new PersistentSessionTracker() : null
   if (persistentTracker) {
     // 紧接前置 system 消息块插入，避免在 user 消息之后出现 role='system' 触发第三方 OpenAI 兼容端点 400
@@ -201,10 +238,15 @@ export async function agentLoop(
   const PERSISTENT_RETRY_DELAYS_MS = [3_000, 8_000, 15_000, 30_000]
   const MAX_CONSECUTIVE_LENGTH_CONTINUATIONS = 10
   const MAX_CONTEXT_OVERFLOW_RETRIES = 2
+  const MAX_REDTEAM_AUDITS = 2
   let roundRetryCount = 0
   let consecutiveLengthHits = 0
   let emptyToolCallRetries = 0
   let contextOverflowRetries = 0
+  let redTeamAuditRounds = 0
+  const sessionEditedFiles = new Set<string>()
+  const sessionTestEvidence: string[] = []
+  const sessionChangeSummary: string[] = []
 
   /** 发送请求前的上下文预算预检：防止超长多轮历史直接首包撞 400 prompt is too long */
   const runPreflightBudgetGuard = async (activeTools?: ToolDefinition[]): Promise<void> => {
@@ -251,6 +293,15 @@ export async function agentLoop(
 
       round++
 
+      // Swarm v3 实时中途纠偏注入：消费来自主 Agent/用户的排队指令，无需杀死子 Agent 即可原地转向
+      const steeringMsgs = sessionOverrides?.consumeSteeringMessages?.()
+      if (steeringMsgs && steeringMsgs.length > 0) {
+        messages.push({
+          role: 'user',
+          content: `[主控实时纠偏指令]\n${steeringMsgs.join('\n\n')}\n\n请立即按以上最新指令调整后续执行方向。`,
+        })
+      }
+
       // Pre-flight 预算守卫 — 在真正调用 API 之前拦截潜在超限（特别是多轮长程任务续发时）
       await runPreflightBudgetGuard(tools)
 
@@ -286,13 +337,13 @@ export async function agentLoop(
             apiKey, baseUrl, request.model, messages, tools,
             request.thinkingMode, adaptive.effort, request.temperature,
             request.maxTokens, handlers, loopCfg.capabilities,
-            frameForRound, persistentIdleOptions
+            frameForRound, persistentIdleOptions, protocolOptions
           )
         : await callDeepSeekStream(
             apiKey, baseUrl, request.model, messages, tools,
             request.thinkingMode, adaptive.effort, request.temperature,
             request.maxTokens, handlers, loopCfg.capabilities,
-            undefined, persistentIdleOptions
+            undefined, persistentIdleOptions, protocolOptions
           )
 
       // D2 诊断对比 — 每轮 API 调用后
@@ -301,6 +352,15 @@ export async function agentLoop(
         onChunk({ cacheDiagnostics: cacheDiag })
       }
       lastPrefixShape = prefixShape
+
+      // 官方联网工具 server_tool_calls：透传给前端持久化，供下一轮历史原样回传
+      if (result.serverToolCalls?.length) {
+        onChunk({ serverToolCalls: result.serverToolCalls })
+      }
+      // 官方 title 扩展：新会话首轮免费生成高质量标题
+      if (result.title) {
+        onChunk({ title: result.title })
+      }
 
       // B1/B2 maybeCompact — 每轮 API 调用后根据 usage 决定是否压缩
       if (result.usage && contextWindow > 0) {
@@ -333,6 +393,13 @@ export async function agentLoop(
             ctxManager.rewriteVersion++
           }
         }
+      }
+
+      // 拒绝类终止（内容安全拒答）— 向前端透传拒答标识，前端应隐藏已流式片段
+      if (result.refusal) {
+        onChunk({ refusal: result.refusal, toolStatus: 'done' })
+        onChunk({ done: true })
+        return
       }
 
       // 用户取消 — 不当作正常结束，发送 cancelled 标记
@@ -418,7 +485,11 @@ export async function agentLoop(
       if (result.finishReason === 'length') {
         if (persistentTracker && !signal?.aborted && consecutiveLengthHits < MAX_CONSECUTIVE_LENGTH_CONTINUATIONS) {
           consecutiveLengthHits += 1
-          const assistantRec: MutableMessage = { role: 'assistant', content: result.content || '' }
+          const assistantRec: MutableMessage = {
+            role: 'assistant',
+            content: result.content || '',
+            ...(result.serverToolCalls?.length ? { server_tool_calls: result.serverToolCalls } : {})
+          }
           if (result.reasoningContent || (request.thinkingMode && adaptive.effort !== 'off')) {
             assistantRec.reasoning_content = result.reasoningContent ?? ''
           }
@@ -442,7 +513,68 @@ export async function agentLoop(
 
       // LLM 直接返回文本（无工具调用） → 持续模式下经过「确定性证据门控 + 项目 Stop Hook」验证后再休眠结束
       if (result.finishReason === 'stop') {
-        if (persistentTracker && result.finishReason === 'stop' && !signal?.aborted) {
+        const runRedTeamGate = async (): Promise<boolean> => {
+          if (signal?.aborted) return false
+          const eligible =
+            (persistentTracker !== null || request.reasoningEffort === 'ultra') &&
+            redTeamAuditRounds < MAX_REDTEAM_AUDITS &&
+            typeof runRedTeamStopAudit === 'function'
+          if (!eligible) return false
+          const editedFiles = Array.from(new Set([
+            ...(persistentTracker ? [...persistentTracker.editedFiles] : []),
+            ...sessionEditedFiles,
+          ]))
+          const evidence = Array.from(new Set([
+            ...(persistentTracker ? [...persistentTracker.verificationsPassed] : []),
+            ...sessionTestEvidence,
+          ]))
+          if (editedFiles.length === 0 && evidence.length === 0 && request.reasoningEffort !== 'ultra') return false
+          onChunk({ toolStatus: 'thinking', toolName: 'red-team' })
+          const diffSummary = editedFiles.length > 0 || sessionChangeSummary.length > 0
+            ? [
+                `改动文件（${editedFiles.length}）：`,
+                ...editedFiles.slice(-20).map((f) => `- ${f}`),
+                ...(sessionChangeSummary.length > 0 ? ['最近改动操作摘要：', ...sessionChangeSummary.slice(-20)] : []),
+              ].join('\n')
+            : undefined
+          const audit = await runRedTeamStopAudit({
+            apiKey,
+            baseUrl,
+            model: request.model,
+            reasoningEffort: request.reasoningEffort,
+            originalTask,
+            editedFiles,
+            testEvidence: evidence,
+            diffSummary,
+            round,
+            signal,
+            caps: loopCfg.capabilities,
+          })
+          if (audit && audit.verdict === 'reject' && (audit.severity === 'high' || audit.severity === 'medium')) {
+            redTeamAuditRounds += 1
+            const correction = buildRedTeamCorrectionMessage(audit, redTeamAuditRounds, MAX_REDTEAM_AUDITS)
+            const assistantRec: MutableMessage = {
+              role: 'assistant',
+              content: result.content || '',
+              ...(result.serverToolCalls?.length ? { server_tool_calls: result.serverToolCalls } : {})
+            }
+            if (result.reasoningContent || (request.thinkingMode && adaptive.effort !== 'off')) {
+              assistantRec.reasoning_content = result.reasoningContent ?? ''
+            }
+            messages.push(assistantRec)
+            messages.push({ role: 'user', content: correction })
+            onChunk({
+              toolStatus: 'thinking',
+              ...(persistentTracker
+                ? { persistentState: persistentTracker.toUiState('fixing', round, `红队审计驳回 · 修复中 (${redTeamAuditRounds}/${MAX_REDTEAM_AUDITS})`) }
+                : {}),
+            })
+            return true
+          }
+          return false
+        }
+
+        if (persistentTracker && !signal?.aborted) {
           const decision = persistentTracker.evaluateStopGate(
             result.content || '',
             originalTask,
@@ -489,14 +621,41 @@ export async function agentLoop(
             }
           }
 
+          const skipRedTeamReasons = new Set(['read_only_complete', 'stall_guard', 'budget_reached'])
+          if (decision.allowStop && !skipRedTeamReasons.has(decision.reason) && (await runRedTeamGate())) {
+            continue
+          }
+
           onChunk({
             persistentState: persistentTracker.toUiState('resting', round, decision.statusLabel, decision.reason),
           })
+        } else if (await runRedTeamGate()) {
+          continue
         }
         if (anyComputerUseInSession) computerOverlay.scheduleIdleHide(1800)
         onChunk({ done: true })
-        // 跨会话知识沉淀 — 后台提取，不阻塞返回（复杂会话才提取，简单问答自动跳过）
+        // 跨会话知识沉淀 + Sleep-Time Compute 情景轨迹捕获（供空闲期自动蒸馏技能与双时态记忆）
         if (round >= 3) {
+          const usedTools: string[] = []
+          const recoveredErrors: string[] = []
+          for (const m of messages) {
+            if (Array.isArray(m.tool_calls)) {
+              for (const tc of m.tool_calls as Array<{ function?: { name?: string } }>) {
+                if (tc?.function?.name) usedTools.push(tc.function.name)
+              }
+            }
+            if (m.role === 'tool' && typeof m.content === 'string' && m.content.startsWith('Error:')) {
+              recoveredErrors.push(m.content.slice(0, 180))
+            }
+          }
+          void loadSleepTimeEngine().then((engine) => engine?.recordEpisode({
+            mode: request.mode,
+            task: originalTask,
+            rounds: round,
+            toolsUsed: usedTools,
+            errorsRecovered: recoveredErrors,
+            outcomeSummary: (result.content || '').slice(0, 800),
+          })).catch(() => { /* 静默失败 */ })
           void extractKnowledgeFromConversation(
             apiKey, baseUrl, request.model, messages, request.mode, round, signal
           ).catch(() => { /* 静默失败 */ })
@@ -509,10 +668,30 @@ export async function agentLoop(
         emptyToolCallRetries = 0
         const outcome = await executeToolCalls({
           result, messages, tools, request, handlers, context, sessionId,
-          round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard
+          round, originalTask, supervisionEnabled, apiKey, baseUrl, computerUseGuard,
+          previousVisualFrame: lastVisualFrame,
+          capabilities: loopCfg.capabilities
         })
         tools = outcome.tools
+        if (outcome.latestVisualFrame) lastVisualFrame = outcome.latestVisualFrame
         pendingVisualFrame = outcome.latestVisualFrame
+        // 记录本会话改动文件与真实校验证据（供异构红队审计）
+        for (const tc of result.toolCalls) {
+          if (['file_write', 'file_edit', 'multi_edit', 'move_file', 'file_delete'].includes(tc.name)) {
+            const fp = tc.arguments.filePath ?? tc.arguments.path ?? tc.arguments.targetPath ?? tc.arguments.sourcePath ?? tc.arguments.destPath
+            if (typeof fp === 'string' && fp.trim()) sessionEditedFiles.add(fp.trim())
+            try {
+              sessionChangeSummary.push(`- ${tc.name} ${JSON.stringify(tc.arguments).slice(0, 300)}`)
+            } catch { /* ignore */ }
+          }
+          if (tc.name === 'terminal_exec' || tc.name === 'code_execute') {
+            const cmd = String(tc.arguments.command ?? tc.arguments.code ?? '')
+            if (/(tsc|typecheck|vitest|jest|pytest|test|build|lint|check)/i.test(cmd)) {
+              const tr = outcome.roundToolResults?.find((r) => r.toolCallId === tc.id)
+              if (tr?.success) sessionTestEvidence.push(`${tc.name}: ${cmd.slice(0, 160)}`)
+            }
+          }
+        }
         lastRoundHadComputerUse = Boolean(outcome.hadComputerUse)
         if (lastRoundHadComputerUse) anyComputerUseInSession = true
         recentFailures = (outcome.failedCount ?? 0) > 0 ? recentFailures + 1 : 0

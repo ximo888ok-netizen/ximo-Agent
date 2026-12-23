@@ -24,7 +24,7 @@ const sanitizePersistSegments = (segs: StreamingSegment[] | undefined): Streamin
       : {}),
   }))
 
-export async function runStream(get: () => StoreState, set: SetState, conversationId: string): Promise<void> {
+export async function runStream(get: () => StoreState, set: SetState, conversationId: string, attachedImages?: string[]): Promise<void> {
   const conversation = get().conversations.find((c) => c.id === conversationId)
   if (!conversation) return
   const settings = get().settings
@@ -69,6 +69,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
     longTask: conversation.longTask,
     persistentMode: isPersistent,
     projectPath: conversation.projectPath || get().projectPath || undefined,
+    ...(attachedImages && attachedImages.length > 0 ? { nativeImages: attachedImages } : {}),
   }
   const assistantId = get().activeStreams[conversationId]?.assistantId ?? get().streamingAssistantId ?? ''
 
@@ -96,6 +97,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
 
   const collectedToolCalls: ToolCall[] = []
   const collectedToolResults: ToolResult[] = []
+  const collectedServerToolCalls: unknown[] = []
 
   // 持久化守卫 — done/catch 分支已持久化时，finally 不再二次覆盖（消除竞态）
   let persistedRef = false
@@ -154,6 +156,15 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
 
   try {
     await window.api.chat.stream(request, (chunk: StreamChunk) => {
+      // 内容安全拒答：服务端已流式下发的内容不可撤回，前端必须丢弃已展示片段并改为拒答提示
+      if (chunk.refusal) {
+        segments.length = 0
+        segments.push({ reasoning: '', content: '', toolCalls: [], events: [] })
+        set((s) => ({
+          ...patchActiveStream(s, conversationId, { segments: [], content: '', reasoning: '', toolCalls: [] }),
+          ...(s.currentConversationId === conversationId ? { error: `内容安全审核未通过（${chunk.refusal}）` } : {}),
+        }))
+      }
       const isToolStreamUpdate = chunk.toolStatus !== undefined && chunk.toolName !== undefined && chunk.toolCall === undefined
       if (chunk.content && !isToolStreamUpdate) { const seg = currentSeg(); seg.content += chunk.content; pushEvent(seg, { type: 'content', text: chunk.content }); batcher.schedule() }
       if (chunk.reasoningContent) { const seg = currentSeg(); seg.reasoning += chunk.reasoningContent; pushEvent(seg, { type: 'reasoning', text: chunk.reasoningContent }); batcher.schedule() }
@@ -190,6 +201,19 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         }))
       }
 
+      if (chunk.serverToolCalls && chunk.serverToolCalls.length > 0) {
+        collectedServerToolCalls.push(...chunk.serverToolCalls)
+      }
+      if (chunk.title) {
+        const aiTitle = chunk.title.trim()
+        if (aiTitle) {
+          set((s) => ({
+            conversations: s.conversations.map((c) =>
+              c.id === conversationId ? { ...c, title: aiTitle } : c
+            ),
+          }))
+        }
+      }
       if (chunk.toolStatus === 'calling' && chunk.toolName) {
         if (chunk.toolCall) {
           const seg = currentSeg()
@@ -380,6 +404,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
               tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
               toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
               toolResults: collectedToolResults.length > 0 ? collectedToolResults : undefined,
+              ...(collectedServerToolCalls.length > 0 ? { serverToolCalls: [...collectedServerToolCalls] } : {}),
             }, hasTokenData ? buildTokenPatch() : null, chunk.error, currentContextTokens || undefined, targetAssistantId)
             persistedRef = true
           } else {
@@ -410,6 +435,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           segments: persistSegments, model: get().settings?.model, tokens: finalTokens ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
+          ...(collectedServerToolCalls.length > 0 ? { serverToolCalls: [...collectedServerToolCalls] } : {}),
         }, buildTokenPatch(), undefined, currentContextTokens || undefined, targetAssistantId)
         completedCleanly = true
         persistedRef = true
@@ -431,6 +457,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
         tokens: hasTokenData ? totalTokensAccum : undefined, cacheHitTokens: cacheHitTokensAccum > 0 ? cacheHitTokensAccum : undefined,
         toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
         toolResults: collectedToolResults.length > 0 ? collectedToolResults : undefined,
+        ...(collectedServerToolCalls.length > 0 ? { serverToolCalls: [...collectedServerToolCalls] } : {}),
       }, hasTokenData ? { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated } : null, `发送失败：${msg}`, currentContextTokens || undefined, targetAssistantId)
     } else {
       set((s) => removeActiveStream(s, conversationId, {
@@ -466,6 +493,7 @@ export async function runStream(get: () => StoreState, set: SetState, conversati
           model: get().settings?.model, tokens: (tokens ?? activeSnap.tokens) ?? undefined,
           cacheHitTokens: cacheHitTokensAccum || undefined,
           toolCalls: hasToolData ? collectedToolCalls : undefined, toolResults: hasToolData ? collectedToolResults : undefined,
+          ...(collectedServerToolCalls.length > 0 ? { serverToolCalls: [...collectedServerToolCalls] } : {}),
         }, { total: totalTokensAccum, prompt: promptTokensAccum, completion: completionTokensAccum, cacheHit: cacheHitTokensAccum, cacheMiss: cacheMissTokensAccum, tokensPerSec: lastTokensPerSec || undefined, firstTokenMs: lastFirstTokenMs, estimated: usageEstimated }, undefined, currentContextTokens || undefined, targetAssistantId)
       } else if (conversationId && targetAssistantId) {
         set((s) => removeActiveStream(s, conversationId, {

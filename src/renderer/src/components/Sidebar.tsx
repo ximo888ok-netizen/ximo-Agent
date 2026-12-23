@@ -304,7 +304,14 @@ export function Sidebar(): React.ReactElement {
                   onRename={renameConversation}
                   onToggle={toggleProjectCollapsed}
                   onNewConversation={() => newConversationForProject(projectPath)}
-                  onRemove={() => removeProject(projectPath)}
+                  onRemove={() => {
+                    const msg = convs.length > 0
+                      ? `确定移除项目「${folderName}」吗？\n这将永久删除该项目下的 ${convs.length} 个会话，并中止其中正在运行的任务（不会删除磁盘上的项目代码）。`
+                      : `确定从列表中移除项目「${folderName}」吗？`
+                    if (window.confirm(msg)) {
+                      removeProject(projectPath)
+                    }
+                  }}
                   contextMenuId={contextMenuId}
                   onContextMenu={setContextMenuId}
                 />

@@ -26,6 +26,8 @@ export interface MutableMessage {
   tool_call_id?: string
   /** reasoning_content — 思考模式下所有 assistant 轮都必须原样回传（DeepSeek 硬约束，漏传 400） */
   reasoning_content?: string
+  /** 官方联网工具多轮历史需原样回传的 server_tool_calls */
+  server_tool_calls?: unknown
 }
 
 /** compaction 决策输入 */

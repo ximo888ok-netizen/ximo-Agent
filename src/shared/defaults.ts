@@ -31,14 +31,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   subAgentModel: 'deepseek-flash',
   subAgentMaxTokens: 393216,
   subAgentTemperature: 0.7,
-  subAgentTimeout: 60,
-  subAgentReasoningEffort: 'high',
+  subAgentTimeout: 180,
+  subAgentReasoningEffort: 'max',
   orchestratorEnforce: true,
   mainAgentCustomPrompt: '',
   mainAgentExpertId: undefined,
 
   // ---- Agent 循环与上下文管理 ----
   maxToolRounds: 30,
+  planningEnabled: false,
   maxContextChars: 300000,
   maxToolResultChars: 8000,
   contextRecentKeep: 5,
@@ -54,8 +55,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // ---- 浏览器自动化 ----
   browserHeadless: true,
   browserIdleTimeout: 5,
-  browserViewportWidth: 1280,
-  browserViewportHeight: 800,
+  browserViewportWidth: 1440,
+  browserViewportHeight: 900,
 
   // ---- 联网搜索与网页抓取 ----
   defaultSearchEngine: 'bing',

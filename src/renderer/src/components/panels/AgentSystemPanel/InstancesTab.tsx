@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import {
   Loader2, CheckCircle2, XCircle, Square, Plus, MessageSquare,
-  RotateCw, Hourglass, Coins, ShieldAlert, GitBranch, Monitor, Server,
+  RotateCw, Play, Hourglass, Coins, ShieldAlert, GitBranch, Monitor, Server,
+  Compass, Send, Scale,
 } from 'lucide-react'
-import type { AgentDefinition, AgentInstance, AgentMode, AgentTeamRun } from '@shared/agent-definition'
+import type { AgentDefinition, AgentInstance, AgentMode, AgentTeamRun, AgentTeamStrategy } from '@shared/agent-definition'
 import { getModelShortLabel } from '@shared/models'
 import { TeamRunComposer } from './TeamRunComposer'
 
@@ -17,8 +18,8 @@ interface InstancesTabProps {
   onStart: (agentId: string, task: string) => void
   onStartTeam: (draft: {
     title: string
-    strategy: 'pipeline' | 'parallel'
-    steps: Array<{ agentId: string; task: string; outputKey?: string }>
+    strategy: AgentTeamStrategy
+    steps: Array<{ agentId: string; task: string; outputKey?: string; dependsOn?: string[] }>
   }) => void
   onStop: (id: string) => void
   onApprove: (instanceId: string, reqId: string, allow: boolean) => void
@@ -43,7 +44,22 @@ export function InstancesTab({
   const [agentId, setAgentId] = useState('')
   const [task, setTask] = useState('')
   const [worktreeMsg, setWorktreeMsg] = useState<Record<string, { ok: boolean; text: string }>>({})
+  const [steerMap, setSteerMap] = useState<Record<string, string>>({})
+  const [activeActionRow, setActiveActionRow] = useState<{ id: string; kind: 'steer' | 'resume' } | null>(null)
   const [, setTick] = useState(0)
+
+  const handleSteerOrResume = async (instanceId: string, kind: 'steer' | 'resume'): Promise<void> => {
+    const text = (steerMap[instanceId] || '').trim()
+    if (!text) return
+    const res = kind === 'steer'
+      ? await window.api.agentSystem.steerInstance(instanceId, text)
+      : await window.api.agentSystem.resumeInstance(instanceId, text)
+    setWorktreeMsg((prev) => ({ ...prev, [instanceId]: { ok: res.success, text: res.message || (res.success ? '已下发' : '失败') } }))
+    if (res.success) {
+      setSteerMap((prev) => ({ ...prev, [instanceId]: '' }))
+      setActiveActionRow(null)
+    }
+  }
 
   const handleResolveWorktree = async (instanceId: string, action: 'merge' | 'discard'): Promise<void> => {
     const res = await window.api.agentSystem.resolveWorktree(instanceId, action)
@@ -58,7 +74,7 @@ export function InstancesTab({
 
   const effectiveAgentId = agentId || definitions[0]?.id || ''
   const runningCount = instances.filter((i) => i.status === 'running' || i.status === 'awaiting_approval').length
-  const canStart = !starting && effectiveAgentId && task.trim().length > 0 && runningCount < 5
+  const canStart = !starting && effectiveAgentId && task.trim().length > 0 && runningCount < 12
 
   const today = new Date().toDateString()
   const todayTokens = instances
@@ -82,7 +98,7 @@ export function InstancesTab({
     <div className="flex flex-col gap-2.5 p-3">
       <div className="flex items-center justify-between gap-2 px-1">
         <p className="text-caption text-text-muted">
-          流式并行执行（上限 5 个 · 支持 V4.1-Flash 桌面操控与远程主机）
+          Swarm v3 流式并行（上限 12 路 · DAG / Best-of-N 异构裁判 · 支持中途纠偏与唤醒续跑）
           {todayTokens > 0 && (
             <span className="ml-2 inline-flex items-center gap-0.5 font-mono tabular-nums text-text-secondary">
               <Coins size={10} />今日 {fmtTokens(todayTokens)}
@@ -158,7 +174,13 @@ export function InstancesTab({
                   <GitBranch size={12} className="shrink-0 text-accent" />
                   <span className="truncate text-xs font-semibold text-text-primary">{run.title}</span>
                   <span className="rounded-control bg-bg-surface px-1.5 py-0.5 text-[10px] text-text-muted">
-                    {run.strategy === 'pipeline' ? '流水线' : '并行汇聚'}
+                    {run.strategy === 'pipeline'
+                      ? '流水线'
+                      : run.strategy === 'dag'
+                        ? 'DAG 依赖图'
+                        : run.strategy === 'best_of_n'
+                          ? 'Best-of-N 裁判'
+                          : '并行汇聚'}
                   </span>
                 </div>
                 <span className={`font-mono text-[10px] ${
@@ -185,6 +207,14 @@ export function InstancesTab({
                   </span>
                 ))}
               </div>
+              {run.synthesizedVerdict && (
+                <div className="mt-2 rounded-control border border-accent/25 bg-accent/6 px-2.5 py-1.5 text-caption text-text-secondary">
+                  <div className="mb-0.5 flex items-center gap-1 font-semibold text-accent">
+                    <Scale size={11} /> 异构裁判最终裁决
+                  </div>
+                  <p className="line-clamp-4 whitespace-pre-wrap">{run.synthesizedVerdict}</p>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -257,15 +287,26 @@ export function InstancesTab({
                   )}
                 </button>
                 {(isBusy || ins.status === 'queued') && (
-                  <button
-                    type="button"
-                    onClick={() => onStop(ins.id)}
-                    className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-state-error"
-                    title="中止"
-                    aria-label="中止实例"
-                  >
-                    <Square size={11} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveActionRow(activeActionRow?.id === ins.id ? null : { id: ins.id, kind: 'steer' })}
+                      className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-accent"
+                      title="发送中途实时纠偏指令"
+                      aria-label="纠偏实例"
+                    >
+                      <Compass size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStop(ins.id)}
+                      className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-state-error"
+                      title="中止"
+                      aria-label="中止实例"
+                    >
+                      <Square size={11} />
+                    </button>
+                  </>
                 )}
                 {ins.status === 'error' && (
                   <button
@@ -278,18 +319,51 @@ export function InstancesTab({
                     <RotateCw size={12} />
                   </button>
                 )}
-                {!isBusy && (
-                  <button
-                    type="button"
-                    onClick={() => ins.conversationId && onOpenConversation(ins.conversationId, ins.mode)}
-                    className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-accent"
-                    title="打开对应会话"
-                    aria-label="打开对应会话"
-                  >
-                    <MessageSquare size={12} />
-                  </button>
+                {!isBusy && ins.status !== 'queued' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveActionRow(activeActionRow?.id === ins.id ? null : { id: ins.id, kind: 'resume' })}
+                      className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-accent"
+                      title="保留上下文原地唤醒续跑"
+                      aria-label="唤醒续跑"
+                    >
+                      <Play size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => ins.conversationId && onOpenConversation(ins.conversationId, ins.mode)}
+                      className="icon-btn shrink-0 rounded-control p-1 text-text-muted hover:text-accent"
+                      title="打开对应会话"
+                      aria-label="打开对应会话"
+                    >
+                      <MessageSquare size={12} />
+                    </button>
+                  </>
                 )}
               </div>
+
+              {/* 内联中途纠偏 / 唤醒续跑输入条 */}
+              {activeActionRow?.id === ins.id && (
+                <div className="flex items-center gap-1.5 rounded-control border border-accent/35 bg-bg-surface px-2 py-1.5">
+                  <input
+                    value={steerMap[ins.id] || ''}
+                    onChange={(e) => setSteerMap((prev) => ({ ...prev, [ins.id]: e.target.value }))}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void handleSteerOrResume(ins.id, activeActionRow.kind) }}
+                    placeholder={activeActionRow.kind === 'steer' ? '输入实时纠偏指令（下轮生效，不杀实例）…' : '输入唤醒续跑指令（继承完整对话与 Worktree）…'}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-text-primary outline-none placeholder:text-text-muted"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSteerOrResume(ins.id, activeActionRow.kind)}
+                    className="flex items-center gap-1 rounded-control bg-accent px-2 py-1 text-caption font-medium text-white"
+                  >
+                    <Send size={10.5} />
+                    {activeActionRow.kind === 'steer' ? '纠偏' : '续跑'}
+                  </button>
+                </div>
+              )}
 
               {/* Git Worktree 沙箱分支操作条 */}
               {ins.worktree && (

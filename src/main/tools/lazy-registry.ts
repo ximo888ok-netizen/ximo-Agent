@@ -34,13 +34,13 @@ const moduleFactories: Record<string, ToolFactory> = {
     return [new UIGenerateTool()]
   },
 
-  // CodeQuality — 代码执行与质量
+  // CodeQuality — 代码执行、质量、编译级 LSP 诊断与 RepoMap 语义骨架
   code_quality: async () => {
-    const { CodeEnhancedExecuteTool, CodeLintTool, CodeFormatTool, DependencyCheckTool, ProjectIndexTool } = await import('./CodeQuality')
+    const { CodeLintTool, CodeFormatTool, DependencyCheckTool, ProjectIndexTool, CodeLspTool, RepoMapTool } = await import('./CodeQuality')
     const { ProjectContextTool } = await import('./CodeQuality/ProjectContextTool')
     return [
-      new CodeEnhancedExecuteTool(), new CodeLintTool(), new CodeFormatTool(),
-      new DependencyCheckTool(), new ProjectContextTool(), new ProjectIndexTool()
+      new CodeLintTool(), new CodeFormatTool(), new DependencyCheckTool(),
+      new ProjectContextTool(), new ProjectIndexTool(), new CodeLspTool(), new RepoMapTool()
     ]
   },
 
@@ -65,25 +65,38 @@ const moduleFactories: Record<string, ToolFactory> = {
     return [new TerminalExecTool(), new TerminalOutputTool(), new TerminalKillTool()]
   },
 
-  // Git — 版本控制
+  // Git — 版本控制与 Worktree 并行隔离
   git: async () => {
-    const { GitTool } = await import('./Git')
-    return [new GitTool()]
+    const { GitTool, GitWorktreeTool } = await import('./Git')
+    return [new GitTool(), new GitWorktreeTool()]
   },
 
-  // Browser — 浏览器自动化
+  // Browser — 浏览器自动化 + WebBridge CDP 本机登录态接管 + WebMCP 原生网页协议
   browser: async () => {
-    const { BrowserNavigateTool, BrowserScreenshotTool, BrowserClickTool, BrowserTypeTool, BrowserGetContentTool, BrowserExecuteJSTool, BrowserNetworkTool } = await import('./Browser')
+    const { BrowserNavigateTool, BrowserScreenshotTool, BrowserClickTool, BrowserTypeTool, BrowserGetContentTool, BrowserExecuteJSTool, BrowserNetworkTool, WebMcpTool } = await import('./Browser')
     return [
       new BrowserNavigateTool(), new BrowserScreenshotTool(), new BrowserClickTool(),
-      new BrowserTypeTool(), new BrowserGetContentTool(), new BrowserExecuteJSTool(), new BrowserNetworkTool()
+      new BrowserTypeTool(), new BrowserGetContentTool(), new BrowserExecuteJSTool(),
+      new BrowserNetworkTool(), new WebMcpTool()
     ]
   },
 
-  // Design — 设计审查 + 模板系统 + 组件库
+  // Ptc — Programmatic Tool Calling (CodeAct) 本地异步代码编排沙箱
+  ptc: async () => {
+    const { PtcExecTool } = await import('./Ptc/PtcExecTool')
+    return [new PtcExecTool()]
+  },
+
+  // Design — 活体多画板 + 真视觉自愈 + 风格/模板/组件库/主题设计
   design: async () => {
-    const { DesignCritiqueTool, DesignAuditTool, DesignA11yTool, DesignColorTool, DesignPreviewTool, DesignTemplateTool, DesignStyleTool, DesignComponentTool, ThemeDesignTool } = await import('./Design')
-    return [new DesignCritiqueTool(), new DesignAuditTool(), new DesignA11yTool(), new DesignColorTool(), new DesignPreviewTool(), new DesignTemplateTool(), new DesignStyleTool(), new DesignComponentTool(), new ThemeDesignTool()]
+    const {
+      CanvasArtboardTool, DesignVisualVerifyTool, DesignColorTool,
+      DesignTemplateTool, DesignStyleTool, DesignComponentTool, ThemeDesignTool
+    } = await import('./Design')
+    return [
+      new CanvasArtboardTool(), new DesignVisualVerifyTool(), new DesignColorTool(),
+      new DesignTemplateTool(), new DesignStyleTool(), new DesignComponentTool(), new ThemeDesignTool()
+    ]
   },
 
   // ComputerUse — 一体化桌面操控 + 兼容旧工具
@@ -124,10 +137,10 @@ const moduleFactories: Record<string, ToolFactory> = {
     return [new PlanAskTool(), new SpecReviewTool()]
   },
 
-  // Office — 办公文档（OfficeCLI 驱动）：Word/Excel/PowerPoint 读改
+  // Office — 办公文档（OfficeCLI 驱动）+ 本地 Python 数据分析引擎 + 多文档/PDF 富排版解析
   office: async () => {
-    const { OfficeDocsTool } = await import('./Office')
-    return [new OfficeDocsTool()]
+    const { OfficeDocsTool, DataAnalystTool, DocParseTool } = await import('./Office')
+    return [new OfficeDocsTool(), new DataAnalystTool(), new DocParseTool()]
   },
 
   // VirtualDesktop — Windows 虚拟桌面管理
@@ -155,73 +168,76 @@ const moduleFactories: Record<string, ToolFactory> = {
 
 const modeModules: Record<string, string[]> = {
   office: [
-    'web_intelligence', 'computer_use',
-    'file_system', 'terminal', 'git', 'code_quality', 'code_review', 'skill', 'vision', 'memory', 'office', 'virtual_desktop', 'agent_workspace', 'agent_system'
+    'web_intelligence', 'computer_use', 'browser', 'ptc',
+    'file_system', 'terminal', 'skill', 'vision', 'memory', 'office', 'virtual_desktop', 'agent_workspace', 'agent_system'
   ],
   coding: [
-    'code_quality', 'code_review', 'file_system', 'terminal', 'git', 'web_intelligence', 'skill', 'vision', 'memory', 'plan_spec', 'agent_system'
+    'code_quality', 'file_system', 'terminal', 'git', 'browser', 'network', 'ptc', 'web_intelligence', 'skill', 'vision', 'memory', 'plan_spec', 'agent_system'
   ],
   design: [
-    'ui_generate', 'design', 'file_system', 'code_review', 'web_intelligence', 'skill', 'vision', 'memory', 'agent_system'
+    'design', 'file_system', 'browser', 'ptc', 'web_intelligence', 'skill', 'vision', 'memory', 'agent_system'
   ]
 }
 
 // ---------------------------------------------------------------------------
-// 模式 → 工具名列表（与原 index.ts 完全一致）
+// 模式 → 工具名列表（Phase 1 提纯：剔除空壳/错位/冗余工具，补齐运行态闭环）
 // ---------------------------------------------------------------------------
 
 export const modeToolNames: Record<string, string[]> = {
   office: [
-    // 联网搜索
+    // 联网与深度研究
     'web_search', 'web_fetch', 'web_cache', 'web_research',
-    // 桌面 UI 操控（computer_use 为一体化工具，优先使用）
-    'computer_use', 'find_roots', 'observe_ui', 'search_ui', 'act_ui', 'read_text', 'wait_for',
-    // 文件系统（全部权限）
+    // 一体化桌面与隔离舱操控（收口掉 6 个冗余旧 UIA 散工具）
+    'computer_use',
+    // 浏览器自动化 + WebBridge/WebMCP 原生协议 + PTC 代码编排沙箱
+    'browser_navigate', 'browser_screenshot', 'browser_click', 'browser_type', 'browser_get_content', 'webmcp_bridge', 'ptc_exec',
+    // 文件系统
     'file_read', 'file_write', 'file_list', 'file_search', 'file_edit', 'file_delete',
     'multi_edit', 'move_file', 'todo_write',
-    // 终端命令执行与后台进程管理
+    // 终端脚本执行（Python 数据处理/自动化）
     'terminal_exec', 'terminal_output', 'terminal_kill',
-    // Git 操作
-    'git_operations',
-    // 代码质量
-    'code_lint', 'code_format', 'dependency_check', 'project_context', 'project_index', 'code_review',
-    // 技能系统 + AI 专家库 + 动态工具
-    'skill_record', 'skill_invoke', 'agent_expert', 'create_tool',
-    // 办公文档（OfficeCLI 驱动）— Word/Excel/PowerPoint 读改
-    'office_docs',
-    // Windows 虚拟桌面管理
-    'virtual_desktop',
-    // WSL 隔离桌面环境
-    'wsl_desktop',
-    // 视觉模型（Agent 的「眼睛」）
+    // 办公文档（OfficeCLI 驱动 + 视觉自愈）+ Python 数据分析图表引擎 + 1000 页多文档/PDF 解析
+    'office_docs', 'data_analyst', 'doc_parse',
+    // 技能录制/复用 + 动态工具
+    'skill_record', 'skill_invoke', 'create_tool',
+    // Windows 虚拟桌面 & WSL 隔离桌面
+    'virtual_desktop', 'wsl_desktop',
+    // 视觉桥接（Pro 等非视觉模型回退用）
     'vision_analyze',
-    // 模式记忆 + 知识库 + 后台 Agent 系统直派
+    // 模式记忆 + 知识库 + 后台 Agent 系统
     'memory_update', 'knowledge', 'background_agent'
   ],
   coding: [
-    'code_lint', 'code_format', 'dependency_check', 'project_context', 'project_index', 'code_review',
+    // 代码质量、编译级 LSP 诊断与 RepoMap 语义骨架
+    'code_lsp', 'repo_map', 'code_lint', 'code_format', 'dependency_check', 'project_context', 'project_index',
+    // 文件系统
     'file_read', 'file_write', 'file_list', 'file_search', 'file_edit', 'file_delete',
     'multi_edit', 'move_file', 'todo_write',
-    'terminal_exec', 'terminal_output', 'terminal_kill', 'git_operations',
+    // 终端与 Git（含 Worktree 并行隔离）
+    'terminal_exec', 'terminal_output', 'terminal_kill', 'git_operations', 'git_worktree',
+    // 运行态浏览器、WebBridge/WebMCP 原生协议、网络自愈与 PTC 代码编排沙箱
+    'browser_navigate', 'browser_screenshot', 'browser_click', 'browser_type', 'browser_get_content', 'browser_network', 'webmcp_bridge', 'ptc_exec',
+    'network_capture', 'storage_inspect',
+    // 联网查文档
     'web_search', 'web_fetch',
-    'agent_expert', 'create_tool', 'background_agent',
-    'vision_analyze',
+    // 动态工具 + 后台 Agent + 视觉桥接
+    'create_tool', 'background_agent', 'vision_analyze',
     // 模式记忆 + 知识库
     'memory_update', 'knowledge',
-    // 任务规划与规范
+    // 任务规划与规范审核
     'plan_ask', 'spec_review'
   ],
   design: [
-    'ui_generate', 'design_preview', 'design_critique',
-    'design_audit', 'design_a11y', 'design_color', 'design_template', 'design_style',
-    'design_component',
-    'theme_design',
-    'file_read', 'file_write', 'file_list', 'todo_write',
+    // Code-Native 活体多画板 + 真浏览器双视口视觉自愈 + 151风格/模板/139动效组件/OKLCH色彩/主题包
+    'canvas_artboard', 'design_visual_verify', 'design_color', 'design_template', 'design_style', 'design_component', 'theme_design',
+    // 真实项目 UI 文件读写编辑（补齐 file_edit / multi_edit）
+    'file_read', 'file_write', 'file_edit', 'multi_edit', 'file_list', 'todo_write',
+    // 浏览器真渲染、WebBridge/WebMCP 竞品抓取与 PTC 批处理编排
+    'browser_navigate', 'browser_screenshot', 'browser_get_content', 'webmcp_bridge', 'ptc_exec',
+    // 联网参考
     'web_search', 'web_fetch',
-    'agent_expert', 'create_tool', 'background_agent',
-    'vision_analyze',
-    // AI 代码审查
-    'code_review',
+    // 动态工具 + 后台 Agent + 视觉桥接
+    'create_tool', 'background_agent', 'vision_analyze',
     // 模式记忆 + 知识库
     'memory_update', 'knowledge'
   ]

@@ -60,6 +60,8 @@ export interface ChatMessage {
   toolCalls?: ToolCall[]
   /** 工具执行结果（针对 tool 角色的消息） */
   toolResults?: ToolResult[]
+  /** 官方联网工具 server_tool_calls（多轮历史需原样回传 API） */
+  serverToolCalls?: unknown[]
   /** 多轮工作步骤（按时间顺序展示思考链、正文和工具调用，仅多轮 Agent Loop 时存在） */
   segments?: StreamingSegment[]
   /** 斜杠命令元数据 — 用于在 UI 中显示胶囊而非完整提示词，systemHint 在 buildApiMessages 时拼接到 content 前面 */
@@ -95,6 +97,8 @@ export interface Conversation {
   lastFirstTokenMs?: number
   /** 最近一次用量是否为本地估算兜底（第三方端点未返回 usage 时为 true） */
   usageEstimated?: boolean
+  /** 官方联网工具 server_tool_calls（需于多轮历史原样回传 API） */
+  serverToolCalls?: unknown[]
   /** 后台运行失败时保留的最近一次错误摘要（切回会话时清晰提示，下次发送自动清空） */
   lastError?: string
 }
@@ -109,6 +113,8 @@ export interface ApiMessage {
    *  的 reasoning_content 都要回传，缺失或置空会被以 400 拒绝。
    *  非思考会话不带此字段。 */
   reasoning_content?: string
+  /** 官方联网工具多轮历史需原样回传的 server_tool_calls */
+  server_tool_calls?: unknown
 }
 
 // 发起聊天请求的参数
@@ -138,6 +144,20 @@ export interface ChatRequest {
    *  直接拒绝而非回退 'ask'（fail-closed 下 ask≈永久不可用，必须显式声明并留日志）。
    *  主应用不设置此字段，保持各模式原生回退语义。 */
   defaultDecisionOverride?: 'allow' | 'ask' | 'deny'
+
+  // ---- 官方 DeepSeek 原生协议扩展（仅官方服务商注入）----
+  /** 官方 Flash 服务端深度搜索 + 阅读链接工具（deepseek_web_search / deepseek_read_url） */
+  nativeWebTools?: boolean
+  /** latest_reminder 元信息（YYYY-MM-DD,星期X,,Desktop,中文） */
+  latestReminder?: string
+  /** 稳定匿名安装级 user_id（KV 缓存 / 限流 / 内容安全隔离） */
+  userId?: string
+  /** 新会话首轮生成会话标题 */
+  titleEnabled?: boolean
+  /** 用户原生图片输入（data URL / https URL，仅 Flash 原生多模态生效） */
+  nativeImages?: string[]
+  /** 上下文窗口覆盖（tokens） */
+  contextWindow?: number
 }
 
 // 流式传输的数据块
@@ -148,6 +168,12 @@ export interface StreamChunk {
   reasoningContent?: string
   done?: boolean
   error?: string
+  /** 内容安全拒答标识 — 前端收到后应隐藏已流式展示的回答并改为拒答文案 */
+  refusal?: string
+  /** 官方联网工具 server_tool_calls（前端持久化后供多轮历史回传） */
+  serverToolCalls?: unknown[]
+  /** 官方 title 扩展返回的会话标题 */
+  title?: string
   usage?: {
     promptTokens: number
     completionTokens: number

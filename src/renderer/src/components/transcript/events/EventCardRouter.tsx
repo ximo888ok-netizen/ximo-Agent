@@ -18,6 +18,7 @@ import { TerminalCard } from './TerminalCard'
 import { WebSearchCard } from './WebSearchCard'
 import { DesktopFilmstripCard, isDesktopFilmstripTool } from './DesktopFilmstripCard'
 import { IntentChainCard, SupervisionCard, MilestoneDivider } from './SystemMetaCards'
+import { SwarmLiveCard } from './SwarmLiveCard'
 
 const FILE_DIFF_TOOLS = new Set([
   'file_edit',
@@ -67,6 +68,9 @@ export const EventCardRouter = memo(function EventCardRouter({
     return <MilestoneDivider kind="continuation" text={label} />
   }
 
+  if (item.name === 'background_agent') {
+    return <SwarmLiveCard item={item} />
+  }
   if (FILE_DIFF_TOOLS.has(item.name)) {
     return <FileDiffCard item={item} compact={compact} defaultExpanded={detailed} />
   }

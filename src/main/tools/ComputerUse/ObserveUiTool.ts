@@ -34,7 +34,7 @@ export class ObserveUiTool implements Tool {
       const args: Record<string, unknown> = {
         readText: mode === 'semantic' ? 'never' : 'auto',
         includeImage: mode !== 'semantic',
-        maxDimension: 1280
+        maxDimension: 1440
       }
       let targetRoot = root.trim()
       if (!targetRoot) {

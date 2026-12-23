@@ -44,7 +44,7 @@ export default function App(): React.ReactElement {
   useAppEffects(loaded)
 
   // ---- 危险操作确认弹窗 ----
-  const { confirmState, handleConfirm, handleCancel } = useConfirmDialog()
+  const { confirmState, pendingCount, handleConfirm, handleCancel } = useConfirmDialog()
 
   useEffect(() => {
     void init().then(() => setLoaded(true))
@@ -209,7 +209,7 @@ export default function App(): React.ReactElement {
       <Suspense fallback={null}><PlanSpecDialog /></Suspense>
       <ConfirmDialog
         open={confirmState !== null}
-        title="确认执行操作"
+        title={pendingCount > 1 ? `确认执行操作 (1/${pendingCount})` : '确认执行操作'}
         message={confirmState?.message ?? ''}
         onConfirm={handleConfirm}
         onCancel={handleCancel}

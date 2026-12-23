@@ -2,6 +2,7 @@ import type { ToolCall } from '@shared/types'
 import type { SingleCallResult } from './types'
 import { truncateToolResult as _truncate, type AgentConfig } from '@shared/context-compress'
 import type { ProviderCapabilities } from './provider'
+import { normalizeModelId, DS_MODEL_PRO } from '@shared/models'
 
 // ---------- 常量 ----------
 
@@ -14,12 +15,12 @@ export const agentConfig = {
   snippedKeep: 200,
   prunedKeep: 80,
   checkpointEnabled: true,
-  /** 规划轮开关 — 默认开启（保持既有行为），用户可在设置中关闭 */
-  planningEnabled: true,
+  /** 规划轮开关 — 默认关闭（取消 Phase-0 预猜盲剪工具，避免复杂任务缺工具绕弯路） */
+  planningEnabled: false,
   /** 按任务难度自动调节思考强度与电脑操控速度（默认开启） */
   adaptiveReasoning: true,
-  /** 当前服务商上下文窗口（tokens）— 内置 DeepSeek 为 1M，自定义服务商按配置 */
-  contextWindow: 1_000_000,
+  /** 当前服务商上下文窗口（tokens）— 内置 DeepSeek 为 1,048,576，自定义服务商按配置 */
+  contextWindow: 1_048_576,
   /** 当前服务商能力开关 — 缺省全开（DeepSeek 行为不变） */
   capabilities: { sendReasoningParams: true, sendStreamUsage: true } as ProviderCapabilities,
   /** 上下文压缩触发比例（0.5~0.95，默认 0.8）— promptTokens 占窗口比例达到此值时触发压缩 */
@@ -41,6 +42,30 @@ export function configureAgentLoop(config: Partial<typeof agentConfig>): void {
 /** 构造错误返回值 */
 export function errorResult(error: string): SingleCallResult {
   return { finishReason: 'error', content: '', reasoningContent: '', toolCalls: [], error }
+}
+
+/**
+ * 目标模型是否仅支持 leading-only system 提示词更新（DeepSeek-V4-Pro）。
+ * 官方模型元数据：Pro 的 system_prompt_update = leading-only / tool_update = leading-only，
+ * 中途 role='system' 消息不会被视为提示词更新；中途修改 tools 也会击穿前缀缓存。
+ */
+export function isLeadingOnlyModel(model?: string): boolean {
+  return normalizeModelId(model) === DS_MODEL_PRO
+}
+
+/**
+ * 构造对话中段注入的指令消息：
+ * - Flash 等 in-history 模型 → 直接 role='system'
+ * - Pro（leading-only）→ 禁止中途 system，改用结构化 role='user' 指令包裹
+ */
+export function buildMidConversationInstruction(
+  model: string | undefined,
+  content: string
+): { role: 'system' | 'user'; content: string } {
+  if (isLeadingOnlyModel(model)) {
+    return { role: 'user', content: `[系统指令 · 必须遵守]\n${content}` }
+  }
+  return { role: 'system', content }
 }
 
 /** 从流式累积的 toolCallsAcc 中收集最终 ToolCall[] */

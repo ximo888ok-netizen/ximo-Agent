@@ -70,6 +70,8 @@ export interface ToolContext {
   subAgentTimeout?: number
   /** 子 Agent 思考强度 */
   subAgentReasoningEffort?: ReasoningEffort
+  /** 服务商是否支持 thinking/reasoning_effort 专属参数（自定义服务商可能为 false） */
+  sendReasoningParams?: boolean
   /** 终端命令默认超时（秒） */
   terminalTimeout?: number
   /** 代码执行默认超时（秒） */

@@ -4,7 +4,13 @@
 
 import { ipcMain } from 'electron'
 import type { ScheduleDraft } from '@shared/agent-schedule'
-import type { AgentComputerUseMode, AgentDefinition, AgentExecutionTarget, AgentMode } from '@shared/agent-definition'
+import type {
+  AgentComputerUseMode,
+  AgentDefinition,
+  AgentExecutionTarget,
+  AgentMode,
+  AgentRolePreset,
+} from '@shared/agent-definition'
 import type { TeamRunDraft } from '@main/AgentSystem/TeamOrchestrator'
 
 export function registerAgentTaskHandlers(): void {
@@ -79,10 +85,39 @@ export function registerAgentTaskHandlers(): void {
       workspacePath?: string
       executionTarget?: AgentExecutionTarget
       computerUseMode?: AgentComputerUseMode
+      rolePreset?: AgentRolePreset
+      roleName?: string
+      customSystemPrompt?: string
+      model?: string
+      useWorktree?: boolean
     },
   ) => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
     return agentSystemStore.startInstance(draft)
+  })
+  ipcMain.handle('agent-system:instances:steer', async (_event, instanceId: string, message: string) => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.steerInstance(String(instanceId), String(message))
+  })
+  ipcMain.handle('agent-system:instances:resume', async (_event, instanceId: string, followUp: string) => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.resumeInstance(String(instanceId), String(followUp))
+  })
+  ipcMain.handle('agent-system:a2a:discover', async (_event, baseUrl: string) => {
+    const { discoverA2aAgent } = await import('@main/AgentSystem/A2aClient')
+    return discoverA2aAgent(String(baseUrl))
+  })
+  ipcMain.handle('agent-system:wide:list', async () => {
+    const { wideSwarmEngine } = await import('@main/AgentSystem/WideSwarmEngine')
+    return { success: true, runs: wideSwarmEngine.listRuns() }
+  })
+  ipcMain.handle('agent-system:wide:retry', async (_event, runId: string) => {
+    const { wideSwarmEngine } = await import('@main/AgentSystem/WideSwarmEngine')
+    return wideSwarmEngine.retryFailed(String(runId), false)
+  })
+  ipcMain.handle('agent-system:wide:stop', async (_event, runId: string) => {
+    const { wideSwarmEngine } = await import('@main/AgentSystem/WideSwarmEngine')
+    return wideSwarmEngine.stopRun(String(runId))
   })
   ipcMain.handle('agent-system:instances:stop', async (_event, id: string) => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')

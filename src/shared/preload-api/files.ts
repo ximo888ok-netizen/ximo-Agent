@@ -29,7 +29,20 @@ export const filesApi = {
     revertFile: (snapshotPath: string, targetPath: string): Promise<{ success: boolean; message?: string; error?: string }> =>
       ipcRenderer.invoke('fs:revertFile', snapshotPath, targetPath),
     listSnapshots: (targetFilePath?: string): Promise<{ success: boolean; snapshots: Array<{ name: string; path: string; size: number; mtime: number }> }> =>
-      ipcRenderer.invoke('fs:listSnapshots', targetFilePath)
+      ipcRenderer.invoke('fs:listSnapshots', targetFilePath),
+    openExternal: (filePath: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('fs:openExternal', filePath),
+    showInFolder: (filePath: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('fs:showInFolder', filePath),
+    readPreviewAsset: (filePath: string): Promise<{
+      success: boolean
+      kind: 'image' | 'html' | 'csv' | 'text' | 'external' | 'error'
+      dataUrl?: string
+      content?: string
+      ext?: string
+      filePath?: string
+      error?: string
+    }> => ipcRenderer.invoke('fs:readPreviewAsset', filePath),
   },
   checkpoint: {
     list: (sessionId: string): Promise<{ success: boolean; checkpoints: Array<{ turn: number; time: number; prompt: string; paths: string[] }> }> =>
@@ -44,5 +57,38 @@ export const filesApi = {
   piHelper: {
     status: (): Promise<{ ready: boolean; error?: string; path: string }> =>
       ipcRenderer.invoke('pi-helper:status')
+  },
+  git: {
+    status: (repoPath: string): Promise<{
+      isRepo: boolean
+      branch: string
+      files: Array<{
+        path: string
+        status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'
+        staged: boolean
+        additions: number
+        deletions: number
+      }>
+      worktrees: Array<{ path: string; head: string; branch: string; isMain: boolean }>
+      error?: string
+    }> => ipcRenderer.invoke('git:status', repoPath),
+    diff: (repoPath: string, filePath?: string): Promise<{ success: boolean; diff: string; error?: string }> =>
+      ipcRenderer.invoke('git:diff', repoPath, filePath),
+    revertFile: (repoPath: string, filePath: string, isUntracked?: boolean): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('git:revertFile', repoPath, filePath, isUntracked),
+    commit: (repoPath: string, message: string, files?: string[]): Promise<{ success: boolean; commit?: string; error?: string }> =>
+      ipcRenderer.invoke('git:commit', repoPath, message, files),
+    worktreeList: (repoPath: string): Promise<{ success: boolean; worktrees: Array<{ path: string; head: string; branch: string; isMain: boolean }>; error?: string }> =>
+      ipcRenderer.invoke('git:worktreeList', repoPath),
+    worktreeCreate: (repoPath: string, slug: string, baseRef?: string): Promise<{ success: boolean; worktreePath?: string; branch?: string; error?: string }> =>
+      ipcRenderer.invoke('git:worktreeCreate', repoPath, slug, baseRef),
+    worktreeRemove: (repoPath: string, worktreePath: string, force?: boolean): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('git:worktreeRemove', repoPath, worktreePath, force),
+    worktreeMerge: (repoPath: string, branch: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('git:worktreeMerge', repoPath, branch),
+  },
+  project: {
+    scripts: (projectPath: string): Promise<{ success: boolean; scripts: Record<string, string>; packageManager: 'npm' | 'pnpm' | 'yarn'; error?: string }> =>
+      ipcRenderer.invoke('project:scripts', projectPath),
   },
 }

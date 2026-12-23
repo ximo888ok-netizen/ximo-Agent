@@ -3,7 +3,7 @@ import {
   FileText, SearchCode, GitBranch, CheckCircle, FolderSearch, Bug, FlaskConical,
   FolderTree, Sparkles, Package, FolderOpen, RefreshCw, Loader2, Search,
   ChevronRight, ChevronDown, Folder, FileCode, FileJson, File,
-  ListTodo, FileDiff,
+  ListTodo, FileDiff, Terminal,
 } from 'lucide-react'
 import { useStore } from '@renderer/store/useStore'
 import type { FileTreeNode } from '@shared/types'
@@ -11,8 +11,9 @@ import { FileEditorPanel } from './FileEditorPanel'
 import { FileTreeContextMenu, type ContextMenuState } from './FileTreeContextMenu'
 import { CodingChangesPanel } from './CodingChangesPanel'
 import { CodingTasksPanel } from './CodingTasksPanel'
+import { CodingTerminalPanel } from './CodingTerminalPanel'
 
-type RightTab = 'files' | 'changes' | 'tasks'
+type RightTab = 'files' | 'changes' | 'terminal' | 'tasks'
 
 interface ContextEntry {
   id: string
@@ -35,10 +36,21 @@ const CODING_ENTRIES: ContextEntry[] = [
   { id: 'scan-project', label: '扫描项目', icon: FolderSearch, subtitle: '分析项目架构和技术栈', prompt: '请使用 project_context 工具扫描当前项目目录，帮我了解项目架构和技术栈。' },
 ]
 
-/** 编程模式右侧面板 — 标签页：文件目录 / 变更（摘要·回溯·Git）/ 任务规划 */
+/** 编程模式右侧面板 — 标签页：文件目录 / 变更（Diff·Worktree·回溯）/ 终端与脚本 / 任务规划 */
 export function CodingRightPanel(): React.ReactElement {
   const projectPath = useStore((s) => s.projectPath)
   const [tab, setTab] = useState<RightTab>('files')
+
+  useEffect(() => {
+    const handler = (ev: Event): void => {
+      const target = (ev as CustomEvent<{ tab?: RightTab }>).detail?.tab
+      if (target && ['files', 'changes', 'terminal', 'tasks'].includes(target)) {
+        setTab(target)
+      }
+    }
+    window.addEventListener('ximo:coding-open-tab', handler)
+    return () => window.removeEventListener('ximo:coding-open-tab', handler)
+  }, [])
 
   return (
     <aside className="flex h-full w-full flex-col">
@@ -46,19 +58,25 @@ export function CodingRightPanel(): React.ReactElement {
       <div className="flex h-11 shrink-0 border-b border-border-subtle bg-bg-surface">
         <TabButton
           active={tab === 'files'}
-          icon={<FolderTree size={13.5} />}
+          icon={<FolderTree size={13} />}
           label="文件"
           onClick={() => setTab('files')}
         />
         <TabButton
           active={tab === 'changes'}
-          icon={<FileDiff size={13.5} />}
+          icon={<FileDiff size={13} />}
           label="变更"
           onClick={() => setTab('changes')}
         />
         <TabButton
+          active={tab === 'terminal'}
+          icon={<Terminal size={13} />}
+          label="终端"
+          onClick={() => setTab('terminal')}
+        />
+        <TabButton
           active={tab === 'tasks'}
-          icon={<ListTodo size={13.5} />}
+          icon={<ListTodo size={13} />}
           label="任务"
           onClick={() => setTab('tasks')}
         />
@@ -71,6 +89,9 @@ export function CodingRightPanel(): React.ReactElement {
         </div>
         <div className={tab === 'changes' ? 'h-full' : 'hidden'}>
           <CodingChangesPanel />
+        </div>
+        <div className={tab === 'terminal' ? 'h-full' : 'hidden'}>
+          <CodingTerminalPanel />
         </div>
         <div className={tab === 'tasks' ? 'h-full' : 'hidden'}>
           <CodingTasksPanel />
@@ -155,6 +176,7 @@ function ProjectFileTreePanel({ projectPath }: { projectPath: string }): React.R
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [editingFile, setEditingFile] = useState<string | null>(null)
+  const [editorDirty, setEditorDirty] = useState(false)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 
   const conversation = conversations.find((c) => c.id === currentConversationId)
@@ -184,7 +206,9 @@ function ProjectFileTreePanel({ projectPath }: { projectPath: string }): React.R
     for (let i = conversation.messages.length - 1; i >= 0; i--) {
       const msg = conversation.messages[i]
       if (msg.role === 'assistant' && msg.toolResults) {
-        const hasFileOp = msg.toolResults.some((r) => r.toolName === 'file_write' || r.toolName === 'file_edit' || r.toolName === 'file_delete')
+        const hasFileOp = msg.toolResults.some(
+          (r) => r.toolName === 'file_write' || r.toolName === 'file_edit' || r.toolName === 'multi_edit' || r.toolName === 'file_delete'
+        )
         if (hasFileOp) return msg.timestamp
       }
     }
@@ -202,7 +226,16 @@ function ProjectFileTreePanel({ projectPath }: { projectPath: string }): React.R
 
   const projectName = projectPath.split(/[/\\]/).pop() || projectPath
 
-  const handleFileClick = (filePath: string) => setEditingFile(filePath)
+  const handleOpenEditor = useCallback((filePath: string) => {
+    if (editingFile && editingFile !== filePath && editorDirty) {
+      if (!window.confirm('当前打开的文件有未保存更改，切换文件将丢弃这些更改，确定切换吗？')) {
+        return
+      }
+    }
+    setEditingFile(filePath)
+  }, [editingFile, editorDirty])
+
+  const handleFileClick = (filePath: string) => handleOpenEditor(filePath)
   const handleContextMenu = (e: React.MouseEvent, node: FileTreeNode) => {
     e.preventDefault(); e.stopPropagation()
     setContextMenu({ x: e.clientX, y: e.clientY, filePath: node.path, isDir: node.type === 'directory' })
@@ -211,7 +244,13 @@ function ProjectFileTreePanel({ projectPath }: { projectPath: string }): React.R
   return (
     <>
       {editingFile ? (
-        <FileEditorPanel filePath={editingFile} onBack={() => setEditingFile(null)} onSaved={fetchTree} />
+        <FileEditorPanel
+          filePath={editingFile}
+          onBack={() => setEditingFile(null)}
+          onSaved={fetchTree}
+          externalRefreshKey={lastFileOpTimestamp}
+          onDirtyChange={setEditorDirty}
+        />
       ) : (
         <div className="flex h-full w-full flex-col">
           <div className="flex items-center justify-between px-3 pt-4 pb-2 border-b border-border-subtle shrink-0">
@@ -257,7 +296,7 @@ function ProjectFileTreePanel({ projectPath }: { projectPath: string }): React.R
         </div>
       )}
 
-      <FileTreeContextMenu state={contextMenu} onClose={() => setContextMenu(null)} onRefresh={fetchTree} onEdit={(path) => setEditingFile(path)} />
+      <FileTreeContextMenu state={contextMenu} onClose={() => setContextMenu(null)} onRefresh={fetchTree} onEdit={handleOpenEditor} />
     </>
   )
 }

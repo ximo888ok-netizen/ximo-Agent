@@ -13,41 +13,46 @@ import {
   type ExpertNode,
 } from '@renderer/lib/expertTree'
 import { IntentChainCard, derivePhaseProgress } from './IntentChainCard'
+import { SwarmMissionInbox } from './SwarmMissionInbox'
 
 const EMPTY_TODOS: AgentTodo[] = []
 
 // ── 子 Agent 调用链 ────────────────────────────────────────────────────
 
-/** 子 Agent 调用链区块 — 默认折叠，展开显示嵌套树形卡片 */
+/** 子 Agent 调用链区块 — 统一展示 Swarm v3.5 实时收件箱 + 经典专家树（兼容老会话） */
 export function SubAgentTreeSection({ messages }: { messages: ChatMessage[] }): React.ReactElement | null {
   const [open, setOpen] = useState(false)
   const roots = useMemo(() => buildExpertTree(collectSubAgentEvents(messages)), [messages])
-  if (roots.length === 0) return null
   const total = countExpertNodes(roots)
   const anyWorking = roots.some((r) => !r.finished) || containsWorking(roots)
 
   return (
-    <section className="mt-3 overflow-hidden rounded-panel border border-border-subtle bg-bg-surface-soft">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-bg-hover-soft active:scale-[0.97]"
-      >
-        <Users size={13} className="shrink-0 text-accent" />
-        <span className="text-xs font-medium text-text-secondary">子 Agent 调用链</span>
-        <span className="rounded-full bg-bg-hover px-1.5 py-0.5 text-caption text-text-muted">{total} 个</span>
-        {anyWorking && <Loader2 size={11} className="shrink-0 animate-spin text-accent" />}
-        <span className="ml-auto shrink-0 text-text-muted">
-          <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-        </span>
-      </button>
-      {open && (
-        <div className="space-y-2 border-t border-border-subtle-soft px-3 py-2">
-          {roots.map((node) => (
-            <ExpertNodeCard key={node.expertId} node={node} depth={0} />
-          ))}
-        </div>
+    <>
+      <SwarmMissionInbox />
+      {roots.length > 0 && (
+        <section className="mt-3 overflow-hidden rounded-panel border border-border-subtle bg-bg-surface-soft">
+          <button
+            onClick={() => setOpen((v) => !v)}
+            className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-bg-hover-soft active:scale-[0.97]"
+          >
+            <Users size={13} className="shrink-0 text-accent" />
+            <span className="text-xs font-medium text-text-secondary">子 Agent 调用链</span>
+            <span className="rounded-full bg-bg-hover px-1.5 py-0.5 text-caption text-text-muted">{total} 个</span>
+            {anyWorking && <Loader2 size={11} className="shrink-0 animate-spin text-accent" />}
+            <span className="ml-auto shrink-0 text-text-muted">
+              <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+            </span>
+          </button>
+          {open && (
+            <div className="space-y-2 border-t border-border-subtle-soft px-3 py-2">
+              {roots.map((node) => (
+                <ExpertNodeCard key={node.expertId} node={node} depth={0} />
+              ))}
+            </div>
+          )}
+        </section>
       )}
-    </section>
+    </>
   )
 }
 

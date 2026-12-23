@@ -80,6 +80,21 @@ export function MemoryPanel(): React.ReactElement | null {
     }
   }
 
+  const requestClose = (): void => {
+    if (dirty && !window.confirm('当前记忆有未保存的更改，确定放弃并关闭吗？')) {
+      return
+    }
+    setShowMemoryPanel(false)
+  }
+
+  const requestSwitchMode = (nextMode: Mode): void => {
+    if (nextMode === editingMode) return
+    if (dirty && !window.confirm('当前模式的记忆有未保存的更改，切换模式将丢失这些更改，确定切换吗？')) {
+      return
+    }
+    setEditingMode(nextMode)
+  }
+
   if (!showMemoryPanel) return null
 
   const modeConfig = MODE_CONFIGS[editingMode]
@@ -87,7 +102,7 @@ export function MemoryPanel(): React.ReactElement | null {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[6px] animate-fade-in"
-      onClick={() => setShowMemoryPanel(false)}
+      onClick={requestClose}
     >
       <div
         className="glass-panel flex h-[76vh] w-[760px] max-w-[94vw] flex-col overflow-hidden animate-fade-scale"
@@ -107,7 +122,7 @@ export function MemoryPanel(): React.ReactElement | null {
               </p>
             </div>
           </div>
-          <button type="button" onClick={() => setShowMemoryPanel(false)} className="icon-btn rounded-control p-1.5" aria-label="关闭">
+          <button type="button" onClick={requestClose} className="icon-btn rounded-control p-1.5" aria-label="关闭">
             <X size={16} />
           </button>
         </div>
@@ -121,7 +136,7 @@ export function MemoryPanel(): React.ReactElement | null {
                 <button
                   type="button"
                   key={m}
-                  onClick={() => setEditingMode(m)}
+                  onClick={() => requestSwitchMode(m)}
                   className={`flex items-center gap-1.5 rounded-control px-3 py-1 text-xs font-medium transition-colors ${
                     active
                       ? 'bg-bg-surface font-semibold text-text-primary'

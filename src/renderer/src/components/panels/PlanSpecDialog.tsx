@@ -3,6 +3,7 @@ import { X, HelpCircle, FileCheck, Check, XCircle, Circle, CheckCircle2, Message
 import { parseQuestion, type ParsedQuestion } from '@renderer/components/planSpec/parseQuestion'
 
 interface UserInputRequest {
+  requestId?: string
   type: 'ask' | 'review'
   title: string
   content: string
@@ -20,25 +21,28 @@ interface UserInputRequest {
  * - type='review'：展示规范文档，用户审核后确认或打回
  */
 export function PlanSpecDialog(): React.ReactElement | null {
-  const [request, setRequest] = useState<UserInputRequest | null>(null)
+  const [queue, setQueue] = useState<UserInputRequest[]>([])
+  const request = queue[0] ?? null
   const [response, setResponse] = useState('')
   const [selectedOption, setSelectedOption] = useState<number | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     const cleanup = window.api.userInput.onRequest((data) => {
-      setRequest(data)
-      setResponse('')
-      setSelectedOption(null)
+      setQueue((prev) => [...prev, data])
     })
     return cleanup
   }, [])
 
-  // 弹窗打开时自动聚焦输入框
+  // 每次切换到队首新请求时清空上次草稿并自动聚焦输入框
   useEffect(() => {
     if (request) {
-      setTimeout(() => textareaRef.current?.focus(), 100)
+      setResponse('')
+      setSelectedOption(null)
+      const t = setTimeout(() => textareaRef.current?.focus(), 100)
+      return () => clearTimeout(t)
     }
+    return undefined
   }, [request])
 
   // 解析 ask 类型的问题
@@ -47,19 +51,23 @@ export function PlanSpecDialog(): React.ReactElement | null {
     return parseQuestion(request.content)
   }, [request])
 
+  const popAndRespond = (payload: { confirmed: boolean; response?: string }): void => {
+    const current = queue[0]
+    if (!current) return
+    window.api.userInput.respond({ ...payload, requestId: current.requestId })
+    setQueue((prev) => prev.slice(1))
+  }
+
   const handleConfirm = (): void => {
-    window.api.userInput.respond({ confirmed: true, response: response.trim() || undefined })
-    setRequest(null)
+    popAndRespond({ confirmed: true, response: response.trim() || undefined })
   }
 
   const handleReject = (): void => {
-    window.api.userInput.respond({ confirmed: false, response: response.trim() || undefined })
-    setRequest(null)
+    popAndRespond({ confirmed: false, response: response.trim() || undefined })
   }
 
   const handleClose = (): void => {
-    window.api.userInput.respond({ confirmed: false })
-    setRequest(null)
+    popAndRespond({ confirmed: false })
   }
 
   // 选择题提交
@@ -71,21 +79,18 @@ export function PlanSpecDialog(): React.ReactElement | null {
     if (response.trim()) {
       text += `\n\n补充：${response.trim()}`
     }
-    window.api.userInput.respond({ confirmed: true, response: text })
-    setRequest(null)
+    popAndRespond({ confirmed: true, response: text })
   }
 
   // 确认题 — 接受
   const handleAccept = (): void => {
-    window.api.userInput.respond({ confirmed: true, response: response.trim() || undefined })
-    setRequest(null)
+    popAndRespond({ confirmed: true, response: response.trim() || undefined })
   }
 
   // 确认题 — 拒绝
   const handleDecline = (): void => {
     const text = response.trim() || '用户拒绝了方案'
-    window.api.userInput.respond({ confirmed: false, response: text })
-    setRequest(null)
+    popAndRespond({ confirmed: false, response: text })
   }
 
   if (!request) return null
@@ -114,7 +119,14 @@ export function PlanSpecDialog(): React.ReactElement | null {
               {isAsk ? <HelpCircle size={17} /> : <FileCheck size={17} />}
             </div>
             <div>
-              <h2 className="text-[15px] font-semibold text-text-primary">{request.title}</h2>
+              <h2 className="text-[15px] font-semibold text-text-primary">
+                {request.title}
+                {queue.length > 1 && (
+                  <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-medium text-accent">
+                    1/{queue.length}
+                  </span>
+                )}
+              </h2>
               <p className="mt-0.5 text-xs text-text-muted">
                 {isAsk ? 'Agent 需要你的回答才能继续' : '请审核以下规范文档，确认后 Agent 将严格执行'}
               </p>

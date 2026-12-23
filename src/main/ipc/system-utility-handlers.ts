@@ -6,13 +6,19 @@ import { ipcMain, app } from 'electron'
 import { getCheckpointStore, removeCheckpointStore } from '@main/CheckpointStore'
 
 export function registerSystemUtilityHandlers(): void {
-  // ---------- 系统字体 ----------
+  // ---------- 系统字体（异步执行，绝不阻塞 Electron 主线程事件循环） ----------
   ipcMain.handle('fonts:list', async () => {
     try {
-      const { execSync } = await import('child_process')
+      const { execFile } = await import('child_process')
+      const { promisify } = await import('util')
+      const execFileAsync = promisify(execFile)
       const ps = `Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }`
-      const out = execSync(`powershell -NoProfile -Command "${ps}"`, { encoding: 'utf-8', timeout: 10000 })
-      return out.split(/\r?\n/).map(f => f.trim()).filter(Boolean)
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', ps],
+        { encoding: 'utf-8', timeout: 10000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }
+      )
+      return stdout.split(/\r?\n/).map(f => f.trim()).filter(Boolean)
     } catch {
       return []
     }

@@ -44,9 +44,15 @@ export async function callVisionApi(
     stream: false
   }
 
+  const officialDeepSeek = /api\.deepseek\.com/i.test(baseUrl)
   if (enableThinking) {
-    body.enable_thinking = true
+    if (officialDeepSeek || model.includes('deepseek')) {
+      body.thinking = { type: 'enabled' }
+    } else {
+      body.enable_thinking = true
+    }
   } else {
+    if (officialDeepSeek || model.includes('deepseek')) body.thinking = { type: 'disabled' }
     body.temperature = 0.3
   }
 

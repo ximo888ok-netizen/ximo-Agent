@@ -113,7 +113,7 @@ export function ToolsTab({
           icon={<Monitor size={16} />}
           label="浏览器视口宽度"
           desc="页面渲染宽度"
-          value={local.browserViewportWidth ?? 1280}
+          value={local.browserViewportWidth ?? 1440}
           min={800}
           max={2560}
           step={40}
@@ -124,7 +124,7 @@ export function ToolsTab({
           icon={<Monitor size={16} />}
           label="浏览器视口高度"
           desc="页面渲染高度"
-          value={local.browserViewportHeight ?? 800}
+          value={local.browserViewportHeight ?? 900}
           min={600}
           max={1440}
           step={40}

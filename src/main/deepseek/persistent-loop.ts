@@ -73,9 +73,11 @@ const FILE_MUTATION_TOOLS = new Set([
 ])
 
 const VERIFICATION_TOOLS = new Set([
+  'code_lsp',
   'code_lint',
   'code_review',
   'dependency_check',
+  'design_visual_verify',
   'design_audit',
   'design_a11y',
 ])

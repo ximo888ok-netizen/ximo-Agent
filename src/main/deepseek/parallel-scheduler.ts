@@ -16,8 +16,8 @@
 import { normalize, resolve } from 'path'
 import type { ToolCall } from '@shared/types'
 
-/** 默认最大并发泳道数 — 防止单轮突发几十个并行工具耗尽连接/句柄 */
-export const DEFAULT_PARALLEL_CONCURRENCY = 8
+/** 默认最大并发泳道数 — 面向 Flash 原生并行工具调用，拉满 16 路并行 */
+export const DEFAULT_PARALLEL_CONCURRENCY = 16
 
 const GUI_LANE_TOOLS = new Set([
   'computer_use',

@@ -197,7 +197,7 @@ export function Transcript({
       const turn = userTurn.get(user.id)
       const turnItems = items.slice(group.startIdx + 1, group.endIdx)
       const turnIsActive = running && index === hotGroups.length - 1
-      out.push(<UserMessage key={user.id} item={user} anchorId={questionAnchorId(user.id)} turn={turn} onEdit={onEditMessage} />)
+      out.push(<UserMessage key={user.id} item={user} anchorId={questionAnchorId(user.id)} turn={turn} onEdit={onEditMessage} editDisabled={running} />)
       pushTurnBody(user.id, turnItems, turnIsActive)
       if (!turnIsActive) {
         const artifacts = extractTurnArtifacts(turnItems)

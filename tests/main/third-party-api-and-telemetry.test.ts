@@ -142,13 +142,13 @@ describe('第三方 SSE 末尾 usage 捕获、reasoning 兼容、估算兜底与
     expect(usageChunk?.tokensPerSec).toBeGreaterThan(0)
   })
 
-  it('第三方中转站 400 拒绝 enable_thinking / stream_options 时自动剥离参数重试成功', async () => {
+  it('第三方中转站 400 拒绝 thinking / stream_options 时自动剥离参数重试成功', async () => {
     const bodies: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
       bodies.push(body)
       if (bodies.length === 1) {
-        return new Response(JSON.stringify({ error: { message: 'Unknown parameter: enable_thinking' } }), { status: 400 })
+        return new Response(JSON.stringify({ error: { message: 'Unknown parameter: thinking' } }), { status: 400 })
       }
       return sseResponse([
         JSON.stringify({ choices: [{ delta: { content: '重试成功' } }] }),
@@ -166,8 +166,12 @@ describe('第三方 SSE 末尾 usage 捕获、reasoning 兼容、估算兜底与
     expect(res.finishReason).toBe('stop')
     expect(res.content).toBe('重试成功')
     expect(bodies).toHaveLength(2)
-    expect(bodies[0].enable_thinking).toBe(true)
-    expect(bodies[1].enable_thinking).toBeUndefined()
+    expect(bodies[0].thinking).toEqual({ type: 'enabled' })
+    expect(bodies[0].reasoning_effort).toBe('high')
+    expect(bodies[0].enable_thinking).toBeUndefined()
+    expect(bodies[1].thinking).toBeUndefined()
+    expect(bodies[1].reasoning_effort).toBeUndefined()
+    expect(bodies[1].temperature).toBe(0.7)
   })
 
   it('normaliseUsage 兼容 Anthropic/Gemini 代理的 input_tokens / output_tokens / cache_read_input_tokens', () => {
@@ -180,7 +184,7 @@ describe('第三方 SSE 末尾 usage 捕获、reasoning 兼容、估算兜底与
   })
 
   it('inferModelContextWindow 正确推断第三方常见模型上下文窗口', () => {
-    expect(inferModelContextWindow('deepseek-v4.1-flash')).toBe(1_000_000)
+    expect(inferModelContextWindow('deepseek-v4.1-flash')).toBe(1_048_576)
     expect(inferModelContextWindow('claude-sonnet-4')).toBe(200_000)
     expect(inferModelContextWindow('gemini-2.5-pro')).toBe(1_000_000)
     expect(inferModelContextWindow('qwen3-coder-plus')).toBe(131_072)

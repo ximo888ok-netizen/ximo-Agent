@@ -4,7 +4,10 @@
 import { loadConversations, saveConversations } from './store'
 import { hostClient } from './ipc/host-handlers'
 import {
+  CRITIC_AGENT_ID,
   DEFAULT_AGENT_ID,
+  EXPLORER_AGENT_ID,
+  WORKER_AGENT_ID,
   resolveComputerUseMode,
   resolveExecutionTarget,
   type AgentComputerUseMode,
@@ -12,8 +15,10 @@ import {
   type AgentExecutionTarget,
   type AgentInstance,
   type AgentMode,
+  type AgentReasoningEffort,
+  type AgentRolePreset,
 } from '@shared/agent-definition'
-import type { ChatMessage } from '@shared/types'
+import type { ApiMessage, ChatMessage } from '@shared/types'
 import { DefinitionStore } from './AgentSystem/DefinitionStore'
 import { InstanceRegistry } from './AgentSystem/InstanceRegistry'
 import { buildWorkContext } from './AgentSystem/work-context'
@@ -32,7 +37,7 @@ import {
   pushInstanceUpdate,
 } from './AgentSystem/instance-notifier'
 
-const MAX_CONCURRENT = 5
+const MAX_CONCURRENT = 12
 const MAX_LIVE_LOG = 16
 
 export interface InstanceDraft {
@@ -42,6 +47,15 @@ export interface InstanceDraft {
   workspacePath?: string
   executionTarget?: AgentExecutionTarget
   computerUseMode?: AgentComputerUseMode
+  /** Swarm v3 动态角色分级（explorer 只读极速 / worker Worktree 隔离 / critic 异构 V4-Pro 裁判） */
+  rolePreset?: AgentRolePreset
+  /** 可选临时自定义角色名与系统指令（无需预建 Definition 即可动态拉起） */
+  roleName?: string
+  customSystemPrompt?: string
+  model?: string
+  reasoningEffort?: AgentReasoningEffort
+  /** 显式开关 Git Worktree 沙箱（缺省：coding 模式非只读角色自动开启） */
+  useWorktree?: boolean
   teamRunId?: string
   source?: { scheduleId: string; scheduleName: string }
 }
@@ -56,6 +70,10 @@ class AgentSystemStoreImpl {
   private defs = new DefinitionStore()
   private registry = new InstanceRegistry()
   private controllers = new Map<string, AbortController>()
+  /** Swarm v3 运行中实例的实时纠偏消息队列（不杀死实例，下轮自动注入） */
+  private steeringQueues = new Map<string, string[]>()
+  /** 记录每个实例启动时使用的有效定义快照，供 resumeInstance 唤醒续跑复用 */
+  private instanceDefs = new Map<string, AgentDefinition>()
   private desktopQueue: QueuedRun[] = []
   private approvalGate = new InstanceApprovalGate()
   private completionWaiters = new Map<string, Set<(ins: AgentInstance) => void>>()
@@ -124,15 +142,37 @@ class AgentSystemStoreImpl {
       return { success: false, message: `并行实例已达上限（${MAX_CONCURRENT}），请等待其中一个完成` }
     }
 
-    const baseDef = this.defs.definitions.find((d) => d.id === draft.agentId)
-      ?? this.defs.definitions.find((d) => d.name === draft.agentId)
+    const presetFallbackId = draft.rolePreset === 'explorer'
+      ? EXPLORER_AGENT_ID
+      : draft.rolePreset === 'worker'
+        ? WORKER_AGENT_ID
+        : draft.rolePreset === 'critic'
+          ? CRITIC_AGENT_ID
+          : DEFAULT_AGENT_ID
+
+    const baseDef = (draft.agentId
+      ? this.defs.definitions.find((d) => d.id === draft.agentId || d.name === draft.agentId)
+      : undefined)
+      ?? this.defs.definitions.find((d) => d.id === presetFallbackId)
       ?? this.defs.definitions.find((d) => d.id === DEFAULT_AGENT_ID)
       ?? this.defs.definitions[0]
     if (!baseDef) return { success: false, message: '没有可用的 Agent 定义' }
 
-    // 合并调用级覆盖参数（模式 / 工作目录 / 执行目标 / 桌面操控模式）
+    const rolePreset: AgentRolePreset = draft.rolePreset
+      ?? (baseDef.id === EXPLORER_AGENT_ID ? 'explorer'
+        : baseDef.id === WORKER_AGENT_ID ? 'worker'
+          : baseDef.id === CRITIC_AGENT_ID ? 'critic'
+            : 'general')
+
+    // 合并调用级覆盖参数（支持零摩擦动态捏角色：自定义 roleName / customSystemPrompt / model / effort）
     const def: AgentDefinition = {
       ...baseDef,
+      ...(draft.roleName?.trim() ? { name: draft.roleName.trim() } : {}),
+      ...(draft.customSystemPrompt?.trim()
+        ? { systemPrompt: `${baseDef.systemPrompt ? `${baseDef.systemPrompt}\n\n` : ''}${draft.customSystemPrompt.trim()}` }
+        : {}),
+      ...(draft.model?.trim() ? { model: draft.model.trim() } : {}),
+      ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
       ...(draft.mode ? { mode: draft.mode } : {}),
       ...(draft.workspacePath ? { workspacePath: draft.workspacePath } : {}),
       ...(draft.executionTarget ? { executionTarget: draft.executionTarget } : {}),
@@ -179,10 +219,12 @@ class AgentSystemStoreImpl {
       computerUseMode: cuMode,
       model: def.model,
       teamRunId: draft.teamRunId,
+      rolePreset,
       liveLog: [],
       source: draft.source,
     }
     this.registry.instances.unshift(instance)
+    this.instanceDefs.set(instance.id, def)
 
     if (wslDesktopBusy) {
       this.desktopQueue.push({ instanceId: instance.id, def, task })
@@ -195,8 +237,83 @@ class AgentSystemStoreImpl {
     await this.registry.saveInstances()
     this.pushInstanceUpdate()
     this.pushConversationUpdated()
-    void this.runInstance(instance, def, task)
+    void this.runInstance(instance, def, task, { useWorktree: draft.useWorktree })
     return { success: true, instance }
+  }
+
+  /**
+   * Swarm v3 中途实时纠偏：向运行中的子 Agent 注入最新指示（不杀实例，下轮自动生效）
+   */
+  steerInstance(instanceId: string, message: string): { success: boolean; message: string } {
+    const clean = message.trim()
+    if (!clean) return { success: false, message: '纠偏消息不能为空' }
+    const ins = this.registry.instances.find((i) => i.id === instanceId)
+    if (!ins) return { success: false, message: `未找到实例 ${instanceId}` }
+    if (ins.status !== 'running' && ins.status !== 'awaiting_approval') {
+      return { success: false, message: `实例 ${instanceId} 当前状态为 ${ins.status}，请改用 resume 唤醒续跑` }
+    }
+    const q = this.steeringQueues.get(instanceId) ?? []
+    q.push(clean)
+    this.steeringQueues.set(instanceId, q)
+    ins.steeredCount = (ins.steeredCount ?? 0) + 1
+    const act = `🧭 收到实时纠偏：${clean.slice(0, 60)}`
+    ins.activity = act
+    ins.liveLog = [...(ins.liveLog ?? []).slice(-(MAX_LIVE_LOG - 1)), act]
+    pushInstanceActivity(instanceId, act)
+    this.pushInstanceUpdate()
+    return { success: true, message: `已向运行中的实例 ${instanceId} 注入纠偏指令，下一轮自动生效` }
+  }
+
+  /**
+   * Swarm v3 唤醒续跑：重新激活已结束/中止的子 Agent，完整加载既有对话上下文与 Worktree 接着干活
+   */
+  async resumeInstance(instanceId: string, followUp: string): Promise<{ success: boolean; instance?: AgentInstance; message?: string }> {
+    const clean = followUp.trim()
+    if (!clean) return { success: false, message: '续跑指令不能为空' }
+    await this.defs.loadDefinitions()
+    await this.registry.loadInstances()
+
+    const ins = this.registry.instances.find((i) => i.id === instanceId)
+    if (!ins) return { success: false, message: `未找到实例 ${instanceId}` }
+    if (ins.status === 'running' || ins.status === 'queued' || ins.status === 'awaiting_approval') {
+      const steered = this.steerInstance(instanceId, clean)
+      return { success: steered.success, instance: ins, message: steered.message }
+    }
+
+    // 读取既有会话历史，保留子 Agent 全部上下文记忆
+    const conversations = await loadConversations()
+    const conv = conversations.find((c) => c.id === ins.conversationId)
+    const priorMessages: ApiMessage[] = (conv?.messages ?? [])
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, content: m.content }))
+
+    // 追加新用户追问到持久化会话
+    await this.appendConversationMessages(ins.conversationId, [{
+      id: genId('msg'),
+      role: 'user',
+      content: clean,
+      timestamp: Date.now(),
+    }])
+
+    const cachedDef = this.instanceDefs.get(ins.id)
+    const fallbackDef = this.defs.definitions.find((d) => d.id === ins.agentId) ?? this.defs.definitions[0]
+    if (!cachedDef && !fallbackDef) return { success: false, message: '未找到对应角色定义' }
+
+    const def: AgentDefinition = {
+      ...(cachedDef ?? fallbackDef!),
+      ...(ins.worktree?.worktreePath ? { workspacePath: ins.worktree.worktreePath } : {}),
+    }
+
+    ins.status = 'running'
+    ins.error = undefined
+    ins.finishedAt = undefined
+    ins.resumedCount = (ins.resumedCount ?? 0) + 1
+    await this.registry.saveInstances()
+    this.pushInstanceUpdate()
+    this.pushConversationUpdated()
+
+    void this.runInstance(ins, def, clean, { priorMessages, useWorktree: false })
+    return { success: true, instance: ins, message: `已唤醒实例 ${instanceId} 原地续跑` }
   }
 
   /** 响应后台实例的交互式审批（同时支持本地 agentLoop 与远程 ximo-OS 实例） */
@@ -215,9 +332,21 @@ class AgentSystemStoreImpl {
     return { success: ok }
   }
 
-  private async runInstance(instance: AgentInstance, def: AgentDefinition, task: string): Promise<void> {
+  private async runInstance(
+    instance: AgentInstance,
+    def: AgentDefinition,
+    task: string,
+    opts?: { priorMessages?: ApiMessage[]; useWorktree?: boolean },
+  ): Promise<void> {
     const controller = new AbortController()
     this.controllers.set(instance.id, controller)
+
+    const consumeSteeringMessages = (): string[] => {
+      const q = this.steeringQueues.get(instance.id)
+      if (!q || q.length === 0) return []
+      this.steeringQueues.set(instance.id, [])
+      return q
+    }
 
     const pushActivity = (activity: string): void => {
       instance.activity = activity
@@ -239,9 +368,17 @@ class AgentSystemStoreImpl {
       const workContext = await buildWorkContext(this.registry.instances)
       const target = resolveExecutionTarget(def)
 
-      // 编程模式自动启用 Git Worktree 隔离沙箱（不污染主工作区）
+      // 编程模式自动启用 Git Worktree 隔离沙箱（只读 explorer / critic 不建多余分支）
       let effectiveDef = def
-      if (target === 'local' && def.mode === 'coding' && def.workspacePath?.trim()) {
+      const isReadOnlyRole = instance.rolePreset === 'explorer' || instance.rolePreset === 'critic'
+      const shouldCreateWorktree =
+        opts?.useWorktree !== false
+        && !instance.worktree
+        && target === 'local'
+        && (opts?.useWorktree === true || (!isReadOnlyRole && def.mode === 'coding'))
+        && Boolean(def.workspacePath?.trim())
+
+      if (shouldCreateWorktree && def.workspacePath?.trim()) {
         const wt = await createWorktreeSandbox(def.workspacePath.trim(), instance.id).catch(() => null)
         if (wt) {
           instance.worktree = wt
@@ -272,11 +409,23 @@ class AgentSystemStoreImpl {
         finalText = remote.content
         toolCalls = remote.toolCalls
       } else {
-        const local = await runLocalInstance(instance, effectiveDef, task, workContext, controller.signal, {
-          onActivity: pushActivity,
-          onApprovalRequest: requestLocalApproval,
-          onProgress: () => this.pushInstanceUpdate(),
-        })
+        const local = await runLocalInstance(
+          instance,
+          effectiveDef,
+          task,
+          workContext,
+          controller.signal,
+          {
+            onActivity: pushActivity,
+            onApprovalRequest: requestLocalApproval,
+            onProgress: () => this.pushInstanceUpdate(),
+            consumeSteeringMessages,
+          },
+          {
+            rolePreset: instance.rolePreset,
+            priorMessages: opts?.priorMessages,
+          },
+        )
         if (local.error && !local.content) throw new Error(local.error)
         finalText = local.content
         finalReasoning = local.reasoning
@@ -323,6 +472,7 @@ class AgentSystemStoreImpl {
     } finally {
       this.approvalGate.clear(instance.id)
       this.controllers.delete(instance.id)
+      this.steeringQueues.delete(instance.id)
       instance.activity = undefined
       await this.registry.saveInstances()
       this.pushInstanceUpdate()

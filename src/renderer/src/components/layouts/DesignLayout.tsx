@@ -77,11 +77,8 @@ export function DesignLayout(): React.ReactElement {
   }, [conversation, editMessage, clearDraft, sendMessage])
 
   const handleOpenPreview = (): void => {
-    if (latestHtml) {
-      sendMessage(`请使用 design_preview 工具预览以下 HTML 组件：\n\n\`\`\`html\n${latestHtml.slice(0, 500)}\n\`\`\``, { skipNetworkHint: true })
-    } else {
-      sendMessage('请使用 design_preview 工具预览我们刚才生成的 UI 组件。', { skipNetworkHint: true })
-    }
+    // 直接展开右侧 Code-Native 活体画布（不再截断前 500 字符发聊天消息）
+    useStore.getState().setRightPanelCollapsed(false)
   }
 
   const handleExportHtml = (): void => {

@@ -12,26 +12,44 @@
  */
 
 import { agentLoop } from '../deepseek/agent-loop'
-import { configureAgentLoop } from '../deepseek/context'
 import { resolveActiveProvider } from '../deepseek/provider'
 import { loadSettings } from '../store'
 import { ensureModeToolsLoaded, ensureModuleGroupsLoaded, modeToolNames } from '../tools/lazy-registry'
 import { toolRegistry } from '../tools/ToolRegistry'
 import { addAllowedWriteRoots } from '../security-guard'
-import { DS_MODEL_FLASH, isNativeMultimodalModel } from '@shared/models'
+import { DS_MODEL_FLASH, DS_MODEL_PRO, isNativeMultimodalModel } from '@shared/models'
 import {
   resolveApprovalPolicy,
   resolveComputerUseMode,
   type AgentDefinition,
   type AgentInstance,
   type AgentMode,
+  type AgentRolePreset,
 } from '@shared/agent-definition'
 import type { ApiMessage, ChatRequest, ModelId, StreamChunk, ToolContext } from '@shared/types'
+
+/** 只读探索员（explorer）与红队裁判（critic）允许使用的零副作用工具白名单 */
+const READ_ONLY_SWARM_TOOLS = new Set([
+  'file_read', 'file_list', 'file_search', 'project_context', 'project_index',
+  'code_lsp', 'repo_map', 'code_lint', 'dependency_check',
+  'web_search', 'web_fetch', 'web_cache', 'web_research',
+  'browser_navigate', 'browser_screenshot', 'browser_get_content', 'browser_network', 'webmcp_bridge',
+  'doc_parse', 'data_analyst', 'ptc_exec', 'vision_analyze', 'knowledge', 'todo_write',
+])
 
 export interface LocalRunCallbacks {
   onActivity: (activity: string) => void
   onApprovalRequest: (tool: string, summary: string) => Promise<boolean>
   onProgress: () => void
+  /** 拉取中途注入给该运行实例的纠偏指令 */
+  consumeSteeringMessages?: () => string[]
+}
+
+export interface LocalRunOptions {
+  /** Swarm v3 动态角色分级 */
+  rolePreset?: AgentRolePreset
+  /** 唤醒续跑时传入的既有对话历史 */
+  priorMessages?: ApiMessage[]
 }
 
 export interface LocalRunOutcome {
@@ -74,6 +92,7 @@ export async function runLocalInstance(
   workContext: string,
   signal: AbortSignal,
   callbacks: LocalRunCallbacks,
+  options?: LocalRunOptions,
 ): Promise<LocalRunOutcome> {
   const settings = await loadSettings()
   const provider = resolveActiveProvider(settings)
@@ -82,21 +101,30 @@ export async function runLocalInstance(
     throw new Error('未配置 API Key，请前往设置填写模型密钥')
   }
 
+  const rolePreset: AgentRolePreset = options?.rolePreset ?? instance.rolePreset ?? 'general'
   const mode: AgentMode = def.mode ?? 'office'
   const cuMode = resolveComputerUseMode(def)
   const approvalPolicy = resolveApprovalPolicy(def)
   const isBuiltInDeepSeek = !settings.activeProviderId || settings.activeProviderId === 'deepseek'
 
-  // 模型解析：角色显式指定优先；桌面操控角色在内置 DeepSeek 下自动路由至 V4.1-Flash-1214
-  const resolvedModel: ModelId = (def.model?.trim()
-    || (cuMode !== 'none' && isBuiltInDeepSeek ? DS_MODEL_FLASH : settings.model)
-    || DS_MODEL_FLASH) as ModelId
-  const reasoningEffort = def.reasoningEffort ?? (cuMode !== 'none' ? 'high' : (settings.reasoningEffort ?? 'high'))
+  // Swarm v3 角色智能配脑：
+  // - critic（异构红队裁判）在内置 DeepSeek 下强制使用 V4-Pro (max)，消除同源盲区
+  // - explorer / worker / 桌面操控角色在内置 DeepSeek 下默认使用 V4.1-Flash
+  const resolvedModel: ModelId = (
+    def.model?.trim()
+    || (isBuiltInDeepSeek && rolePreset === 'critic' ? DS_MODEL_PRO : undefined)
+    || (isBuiltInDeepSeek && (cuMode !== 'none' || rolePreset === 'explorer' || rolePreset === 'worker') ? DS_MODEL_FLASH : undefined)
+    || settings.model
+    || DS_MODEL_FLASH
+  ) as ModelId
+  const reasoningEffort = def.reasoningEffort
+    ?? (rolePreset === 'critic' || rolePreset === 'worker' ? 'max' : (cuMode !== 'none' ? 'high' : (settings.reasoningEffort ?? 'high')))
   const nativeVision = isNativeMultimodalModel(resolvedModel)
 
   instance.model = resolvedModel
   instance.mode = mode
   instance.computerUseMode = cuMode
+  instance.rolePreset = rolePreset
   callbacks.onProgress()
 
   // 加载模式工具域 + 桌面操控必备模块
@@ -118,29 +146,20 @@ export async function runLocalInstance(
     }
   }
 
-  // 汇总工具清单（剔除防递归工具 agent_expert / background_agent）
+  // 汇总工具清单（剔除防递归工具与旧版冗余散工具；explorer/critic 强制只读安全子集）
   const baseNames = new Set<string>(modeToolNames[mode] ?? modeToolNames.office ?? [])
   if (cuMode === 'wsl') baseNames.add('wsl_desktop')
-  if (cuMode === 'local') {
-    baseNames.add('computer_use')
-    baseNames.add('observe_ui')
-    baseNames.add('find_roots')
-    baseNames.add('read_text')
-    baseNames.add('wait_for')
-  }
+  if (cuMode === 'local') baseNames.add('computer_use')
   baseNames.delete('agent_expert')
   baseNames.delete('background_agent')
 
-  const toolDefs = toolRegistry.getByNames([...baseNames]).map((t) => t.definition)
+  const filteredNames = (rolePreset === 'explorer' || rolePreset === 'critic')
+    ? [...baseNames].filter((n) => READ_ONLY_SWARM_TOOLS.has(n))
+    : [...baseNames]
 
-  // 配置上下文窗口与服务商能力
-  configureAgentLoop({
-    contextWindow: provider.contextWindow,
-    capabilities: provider.capabilities,
-    planningEnabled: cuMode === 'none' && (settings.planningEnabled ?? true),
-    maxToolRounds: cuMode !== 'none' ? 40 : (settings.maxToolRounds ?? 30),
-  })
+  const toolDefs = toolRegistry.getByNames(filteredNames).map((t) => t.definition)
 
+  // 彻底废除全局 configureAgentLoop 写操作，避免 12 路并行子 Agent 互相覆盖配置（全部通过 sessionOverrides 隔离传递）
   if (def.workspacePath?.trim()) {
     addAllowedWriteRoots([def.workspacePath.trim()])
   }
@@ -158,19 +177,21 @@ export async function runLocalInstance(
   const toolContext: ToolContext = {
     apiKey: provider.apiKey,
     baseUrl: provider.baseUrl,
+    sendReasoningParams: provider.capabilities.sendReasoningParams,
     model: resolvedModel,
     reasoningEffort,
+    subAgentModel: settings.subAgentModel ?? (provider.isDeepSeek ? 'deepseek-flash' : resolvedModel),
     subAgentMaxTokens: 393216,
     subAgentTemperature: settings.subAgentTemperature ?? 0.7,
     subAgentTimeout: Math.max(120, settings.subAgentTimeout ?? 180),
-    subAgentReasoningEffort: reasoningEffort,
+    subAgentReasoningEffort: settings.subAgentReasoningEffort ?? 'max',
     terminalTimeout: settings.terminalTimeout ?? 90,
     codeExecTimeout: settings.codeExecTimeout ?? 90,
     terminalOutputLimit: settings.terminalOutputLimit ?? 50000,
     browserHeadless: settings.browserHeadless ?? true,
     browserIdleTimeout: settings.browserIdleTimeout ?? 5,
-    browserViewportWidth: settings.browserViewportWidth ?? 1280,
-    browserViewportHeight: settings.browserViewportHeight ?? 800,
+    browserViewportWidth: settings.browserViewportWidth ?? 1440,
+    browserViewportHeight: settings.browserViewportHeight ?? 900,
     defaultSearchEngine: settings.defaultSearchEngine ?? 'bing',
     searchResultsCount: settings.searchResultsCount ?? 5,
     webFetchMaxLength: settings.webFetchMaxLength ?? 6000,
@@ -195,6 +216,17 @@ export async function runLocalInstance(
   const onParentAbort = (): void => budgetController.abort()
   signal.addEventListener('abort', onParentAbort, { once: true })
 
+  const initialMessages: ApiMessage[] = options?.priorMessages && options.priorMessages.length > 0
+    ? [
+        { role: 'system', content: systemPrompt },
+        ...options.priorMessages.filter((m) => m.role !== 'system'),
+        { role: 'user', content: task },
+      ]
+    : [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: task },
+      ]
+
   const request: ChatRequest = {
     mode,
     model: resolvedModel,
@@ -202,15 +234,12 @@ export async function runLocalInstance(
     reasoningEffort,
     temperature: settings.temperature ?? 0.7,
     maxTokens: settings.maxTokens ?? 16384,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: task },
-    ] as ApiMessage[],
+    messages: initialMessages,
     tools: toolDefs,
     sessionId: instance.conversationId,
     autoModeLevel,
-    // 桌面操控角色自动开启长任务分段续跑，避免长程 GUI 任务在中途被短轮次限制打断
-    longTask: cuMode !== 'none',
+    // 桌面操控与编码工人自动开启长任务分段续跑
+    longTask: cuMode !== 'none' || rolePreset === 'worker',
   }
 
   try {
@@ -275,6 +304,13 @@ export async function runLocalInstance(
       },
       toolContext,
       instance.conversationId,
+      {
+        contextWindow: provider.contextWindow,
+        capabilities: { ...provider.capabilities },
+        maxToolRounds: cuMode !== 'none' ? 40 : (settings.maxToolRounds ?? 30),
+        planningEnabled: false,
+        consumeSteeringMessages: callbacks.consumeSteeringMessages,
+      },
     )
   } finally {
     signal.removeEventListener('abort', onParentAbort)

@@ -5,9 +5,12 @@ interface SessionBarProps {
   projectPath: string
   model: string
   tokenCount: number | null
-  sessionStartTime: number
+  /** 仅在流式运行中传入本次开始时间戳，避免旧会话显示上千小时的僵尸计时 */
+  activeStreamStartedAt?: number
+  isStreaming?: boolean
   toolCalls: { name: string; status: string }[]
   onRunProject?: () => void
+  onCreateWorktree?: () => void
 }
 
 function formatDuration(ms: number): string {
@@ -24,21 +27,26 @@ export function SessionBar({
   projectPath,
   model,
   tokenCount,
-  sessionStartTime,
+  activeStreamStartedAt,
+  isStreaming = false,
   toolCalls,
-  onRunProject
+  onRunProject,
+  onCreateWorktree
 }: SessionBarProps): React.ReactElement {
-  const [elapsed, setElapsed] = useState(Date.now() - sessionStartTime)
+  const [elapsed, setElapsed] = useState(0)
   const [gitBranch, setGitBranch] = useState<string>('')
   const [branches, setBranches] = useState<string[]>([])
   const [showBranches, setShowBranches] = useState(false)
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setElapsed(Date.now() - sessionStartTime)
-    }, 1000)
+    if (!isStreaming || !activeStreamStartedAt) {
+      return
+    }
+    const tick = (): void => setElapsed(Math.max(0, Date.now() - activeStreamStartedAt))
+    tick()
+    const interval = setInterval(tick, 1000)
     return () => clearInterval(interval)
-  }, [sessionStartTime])
+  }, [isStreaming, activeStreamStartedAt])
 
   // 获取当前 Git 分支
   const fetchGitBranch = useCallback(async () => {
@@ -113,6 +121,17 @@ export function SessionBar({
                     {b === gitBranch && <span className="ml-auto text-state-success">✓</span>}
                   </button>
                 ))}
+                {onCreateWorktree && (
+                  <div className="mt-1 border-t border-border-subtle pt-1">
+                    <button
+                      onClick={() => { setShowBranches(false); onCreateWorktree() }}
+                      className="flex w-full items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-accent transition-colors hover:bg-accent/10"
+                    >
+                      <GitBranch size={11.5} />
+                      <span>新建隔离 Worktree…</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -144,7 +163,11 @@ export function SessionBar({
             {tokenCount.toLocaleString()} tok
           </span>
         )}
-        <span className="font-mono text-xs tabular-nums text-text-muted">{formatDuration(elapsed)}</span>
+        {elapsed > 0 && (
+          <span className="font-mono text-xs tabular-nums text-text-muted">
+            {isStreaming ? formatDuration(elapsed) : `上轮 ${formatDuration(elapsed)}`}
+          </span>
+        )}
       </div>
     </div>
   )

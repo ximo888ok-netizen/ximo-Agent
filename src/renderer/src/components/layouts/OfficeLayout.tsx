@@ -36,15 +36,30 @@ export function OfficeLayout(): React.ReactElement {
   const fontSize = useStore((s) => s.settings?.fontSize) ?? 'md'
   const projectPath = useStore((s) => s.projectPath)
 
-  const handleExportDoc = (): void => {
+  const handleExportDoc = (format: 'md' | 'doc' = 'md'): void => {
     if (!conversation) return
     const lastAssistant = [...conversation.messages].reverse().find((m) => m.role === 'assistant' && m.content)
     if (!lastAssistant) return
+    const baseName = conversation.title || 'ximo-doc'
+    if (format === 'doc') {
+      const escaped = lastAssistant.content
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br/>')
+      const wordHtml = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${baseName}</title><style>body{font-family:"Microsoft YaHei",sans-serif;line-height:1.75;padding:32px;color:#111827;}</style></head><body>${escaped}</body></html>`
+      const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${baseName}.doc`
+      a.click()
+      URL.revokeObjectURL(url)
+      return
+    }
     const blob = new Blob([lastAssistant.content], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${conversation.title || 'ximo-doc'}.md`
+    a.download = `${baseName}.md`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -121,7 +136,7 @@ export function OfficeLayout(): React.ReactElement {
   )
 }
 
-function ChatHeader({ mode, title, onExport }: { mode: Mode; title?: string; onExport: () => void }): React.ReactElement {
+function ChatHeader({ mode, title, onExport }: { mode: Mode; title?: string; onExport: (format?: 'md' | 'doc') => void }): React.ReactElement {
   const thinkingMode = useStore((s) => s.settings?.thinkingMode)
   const model = useStore((s) => s.settings?.model)
   const config = MODE_CONFIGS[mode]
@@ -132,8 +147,11 @@ function ChatHeader({ mode, title, onExport }: { mode: Mode; title?: string; onE
         {title && <><span className="text-text-quaternary">/</span><span className="truncate text-[13px] font-medium text-text-primary">{title}</span></>}
       </div>
       <div className="flex shrink-0 items-center gap-2 no-drag">
-        <button aria-label="导出最后一条回复为 Markdown" onClick={onExport} className="btn-ghost rounded-control px-2.5 py-1 text-xs font-medium" title="导出最后一条回复为 Markdown">
-          导出
+        <button aria-label="导出为 Markdown" onClick={() => onExport('md')} className="btn-ghost rounded-control px-2 py-1 text-xs font-medium" title="导出最后一条回复为 Markdown">
+          导出 MD
+        </button>
+        <button aria-label="导出为 Word 文档" onClick={() => onExport('doc')} className="btn-ghost rounded-control px-2 py-1 text-xs font-medium" title="导出为 Word 可打开文档 (.doc)">
+          导出 Word
         </button>
         {thinkingMode !== undefined && model && <span className="rounded-control border border-border-subtle bg-bg-surface-soft px-2.5 py-1 font-mono text-caption tabular-nums text-text-muted">{thinkingMode ? '思考' : '快速'} · {getModelShortLabel(model)}</span>}
       </div>

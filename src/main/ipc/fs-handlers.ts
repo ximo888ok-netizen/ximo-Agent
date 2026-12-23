@@ -1,5 +1,5 @@
-import { ipcMain } from 'electron'
-import { join, resolve, normalize, dirname, basename } from 'path'
+import { ipcMain, shell } from 'electron'
+import { join, resolve, normalize, dirname, basename, extname } from 'path'
 import { fileURLToPath } from 'url'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { readdir, stat, readFile, writeFile, mkdir, unlink, rm, rename, copyFile } from 'fs/promises'
@@ -210,6 +210,51 @@ export function registerFsHandlers(): void {
       return { success: true, dirPath: normalized }
     } catch (e) {
       return { success: false, error: `创建目录失败：${(e as Error).message}` }
+    }
+  })
+
+  // 使用系统默认软件打开文件（WPS / Microsoft Office / PDF 阅读器）
+  ipcMain.handle('fs:openExternal', async (_event, filePath: string) => {
+    const normalized = normalize(resolve(filePath))
+    if (!existsSync(normalized)) return { success: false, error: `文件不存在：${normalized}` }
+    const errMsg = await shell.openPath(normalized)
+    return errMsg ? { success: false, error: errMsg } : { success: true }
+  })
+
+  // 在系统文件管理器中定位高亮该文件
+  ipcMain.handle('fs:showInFolder', async (_event, filePath: string) => {
+    const normalized = normalize(resolve(filePath))
+    if (!existsSync(normalized)) return { success: false, error: `文件不存在：${normalized}` }
+    shell.showItemInFolder(normalized)
+    return { success: true }
+  })
+
+  // 办公产物富格式直览数据读取（支持图片 dataUrl / HTML 看板 / CSV / Markdown / 纯文本）
+  ipcMain.handle('fs:readPreviewAsset', async (_event, filePath: string) => {
+    const normalized = normalize(resolve(filePath))
+    if (!existsSync(normalized)) return { success: false, kind: 'error', error: `文件不存在：${normalized}` }
+    try {
+      const st = statSync(normalized)
+      if (st.size > 8 * 1024 * 1024) {
+        return { success: false, kind: 'error', error: '文件大于 8MB，请点击「默认软件打开」查看' }
+      }
+      const ext = extname(normalized).toLowerCase()
+      if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) {
+        const buf = await readFile(normalized)
+        const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/jpeg'
+        return { success: true, kind: 'image', dataUrl: `data:${mime};base64,${buf.toString('base64')}`, filePath: normalized }
+      }
+      if (ext === '.html' || ext === '.htm') {
+        const html = await readFile(normalized, 'utf-8')
+        return { success: true, kind: 'html', content: html, filePath: normalized }
+      }
+      if (['.md', '.txt', '.csv', '.json', '.xml', '.yaml', '.yml', '.log'].includes(ext)) {
+        const text = (await readFile(normalized, 'utf-8')).slice(0, 120_000)
+        return { success: true, kind: ext === '.csv' ? 'csv' : 'text', content: text, filePath: normalized }
+      }
+      return { success: true, kind: 'external', ext, filePath: normalized }
+    } catch (e) {
+      return { success: false, kind: 'error', error: (e as Error).message }
     }
   })
 

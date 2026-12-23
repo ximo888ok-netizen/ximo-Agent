@@ -6,6 +6,7 @@ import { cancelStream } from '../cancel-stream'
 import { buildUserMessage } from '../buildUserMessage'
 import { genId, makeTitle } from '../store-utils'
 import { getActiveCustomProvider } from '@renderer/lib/providers'
+import { normalizeModelId, DS_MODEL_FLASH } from '@shared/models'
 import { buildHandoffTask } from '@renderer/lib/handoff'
 import { createActiveStream, projectStreamView, type SetState } from '../stream-persist'
 
@@ -65,7 +66,33 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       return
     }
 
+    const settings = state.settings
+    if (!settings) return
+
+    // 先做 API Key 预检（在清空附件和构建消息之前！），若未配置则保留附件并把文本回填输入框，避免用户输入凭空丢失
+    const activeProvider = getActiveCustomProvider(settings)
+    const activeBaseUrl = activeProvider ? activeProvider.baseUrl : settings.baseUrl
+    const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(activeBaseUrl || '')
+    const activeApiKey = activeProvider ? activeProvider.apiKey : settings.apiKey
+    if (!activeApiKey.trim() && !isLocalEndpoint) {
+      const tip = activeProvider
+        ? `请先在设置中为服务商「${activeProvider.name}」配置 API Key 后再发送消息。`
+        : '请先在设置中配置 API Key 后再发送消息。'
+      set({
+        error: tip,
+        isStreaming: false,
+        pendingDraft: { text, slashCommand: options?.slashCommand },
+      })
+      return
+    }
+
     // 消息构建 — 联网搜索提示、附加文件、组件选择、@file 引用
+    const IMAGE_EXTS_FOR_NATIVE = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']
+    const attachedImagesForSend = state.attachedFiles.filter((f) =>
+      IMAGE_EXTS_FOR_NATIVE.includes((f.toLowerCase().match(/\.[^.]+$/)?.[0] || ''))
+    )
+    const activeModel = settings.model
+    const nativeFlash = !getActiveCustomProvider(settings) && normalizeModelId(activeModel) === DS_MODEL_FLASH
     const { text: processedText, clearAttachedFiles, clearSelectedComponents } = await buildUserMessage({
       text,
       networkSearchOn: state.networkSearchOn,
@@ -73,7 +100,8 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       attachedFiles: state.attachedFiles,
       selectedComponentIds: state.selectedComponentIds,
       currentMode: state.currentMode,
-      projectPath: state.projectPath
+      projectPath: state.projectPath,
+      nativeImageInput: nativeFlash
     })
     const trimmed = processedText
     if (!trimmed) return
@@ -88,20 +116,6 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       conversation = get().conversations.find((c) => c.id === conversationId) ?? null
     }
     if (!conversation || !conversationId) {
-      return
-    }
-
-    const settings = state.settings
-    if (!settings) return
-
-    // 前端预检 API Key，避免空 Key 导致请求卡死 — 按活跃服务商检查（自定义服务商用自身 Key）
-    const activeProvider = getActiveCustomProvider(settings)
-    const activeApiKey = activeProvider ? activeProvider.apiKey : settings.apiKey
-    if (!activeApiKey.trim()) {
-      const tip = activeProvider
-        ? `请先在设置中为服务商「${activeProvider.name}」配置 API Key 后再发送消息。`
-        : '请先在设置中配置 API Key 后再发送消息。'
-      set({ error: tip, isStreaming: false })
       return
     }
 
@@ -142,7 +156,7 @@ export const createChatSlice: StateCreator<StoreState, [], [], ChatSlice> = (set
       }
     })
 
-    await runStream(get as () => StoreState, set as SetState, conversationId)
+    await runStream(get as () => StoreState, set as SetState, conversationId, nativeFlash ? attachedImagesForSend : undefined)
   },
 
   regenerate: async () => {

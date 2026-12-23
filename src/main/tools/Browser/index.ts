@@ -6,6 +6,7 @@ export { BrowserTypeTool } from './BrowserTypeTool'
 export { BrowserGetContentTool } from './BrowserGetContentTool'
 export { BrowserExecuteJSTool } from './BrowserExecuteJSTool'
 export { BrowserNetworkTool } from './BrowserNetworkTool'
+export { WebMcpTool } from './WebMcpTool'
 
 /**
  * 清理 Playwright 原始错误消息，提取核心信息。

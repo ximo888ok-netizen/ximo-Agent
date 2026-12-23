@@ -15,7 +15,7 @@ import type { StreamHandlers, SingleCallResult } from './types'
 import { normaliseUsage } from '@shared/cache'
 import type { NormalizedUsage } from '@shared/cache'
 import type { ProviderCapabilities } from './provider'
-import { buildRequestBody, type EphemeralVisualFrame } from './api-request-builder'
+import { buildRequestBody, type EphemeralVisualFrame, type RequestProtocolOptions } from './api-request-builder'
 
 /** 轻量多语种 Token 估算（CJK 约 1.5 字/tok，ASCII/代码约 3.8 字符/tok）— 零重型依赖，永不抛错 */
 export function estimateTokensApprox(text: string): number {
@@ -65,9 +65,9 @@ function computeSpeed(completionTokens: number, requestStartAt: number, firstTok
 }
 
 export interface StreamIdleOptions {
-  /** 首字到达前最大空闲超时（ms），默认 120s（持续模式 180s） */
+  /** 首字到达前最大空闲超时（ms），默认 180s（持续模式 / max / ultra 240s） */
   firstTokenMs?: number
-  /** 首字到达后流式帧间最大空闲超时（ms），默认 90s（持续模式 120s） */
+  /** 首字到达后流式帧间最大空闲超时（ms），默认 150s */
   streamIdleMs?: number
 }
 
@@ -79,7 +79,7 @@ export async function callDeepSeekStreamOnce(
   apiKey: string,
   baseUrl: string,
   model: string,
-  messages: { role: string; content: string; tool_calls?: unknown; tool_call_id?: string; reasoning_content?: string }[],
+  messages: { role: string; content: string; tool_calls?: unknown; tool_call_id?: string; reasoning_content?: string; server_tool_calls?: unknown }[],
   tools: ToolDefinition[] | undefined,
   thinkingMode: boolean,
   reasoningEffort: ReasoningEffort,
@@ -89,12 +89,13 @@ export async function callDeepSeekStreamOnce(
   emittedRef: { value: boolean },
   caps?: ProviderCapabilities,
   ephemeralFrame?: EphemeralVisualFrame,
-  idleOptions?: StreamIdleOptions
+  idleOptions?: StreamIdleOptions,
+  protocol?: RequestProtocolOptions
 ): Promise<SingleCallResult> {
   const { onChunk, signal } = handlers
   const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`
   const body = buildRequestBody(
-    model, messages, tools, thinkingMode, reasoningEffort, temperature, maxTokens, caps, ephemeralFrame
+    model, messages, tools, thinkingMode, reasoningEffort, temperature, maxTokens, caps, ephemeralFrame, protocol
   )
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -137,6 +138,10 @@ export async function callDeepSeekStreamOnce(
 
   let content = ''
   let reasoningContent = ''
+  let refusalReason = ''
+  let sawContentFilter = false
+  let responseTitle = ''
+  let serverToolCalls: unknown[] = []
   const toolCallsAcc = new Map<number, { id: string; name: string; arguments: string }>()
   let normalizedUsage: NormalizedUsage | undefined
   let pendingFinishReason: 'stop' | 'tool_calls' | 'length' | null = null
@@ -162,9 +167,9 @@ export async function callDeepSeekStreamOnce(
     }
   }
 
-  // ── 空闲看门狗（默认首字 120s / 流中 90s；持续模式可放宽至 180s / 120s 以适配大上下文深度思考）──
-  const FIRST_TOKEN_IDLE_MS = idleOptions?.firstTokenMs ?? 120_000
-  const STREAM_IDLE_MS = idleOptions?.streamIdleMs ?? 90_000
+  // ── 空闲看门狗（默认首字 180s / 流中 150s；持续模式与 max/ultra 档放宽至 240s / 150s）──
+  const FIRST_TOKEN_IDLE_MS = idleOptions?.firstTokenMs ?? 180_000
+  const STREAM_IDLE_MS = idleOptions?.streamIdleMs ?? 150_000
   let sawDoneSignal = false
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let idleTimedOut = false
@@ -227,13 +232,30 @@ export async function callDeepSeekStreamOnce(
       })
     }
 
+    const refusal = refusalReason || (sawContentFilter ? 'content_filter' : '')
+    const titleField = responseTitle ? { title: responseTitle } : {}
+    if (refusal) {
+      return {
+        finishReason: 'stop',
+        content,
+        reasoningContent,
+        toolCalls: [],
+        usage: finalUsage,
+        emitted: emittedRef.value,
+        refusal,
+        ...(serverToolCalls.length > 0 ? { serverToolCalls } : {}),
+        ...titleField
+      }
+    }
+
+    const serverCallsField = serverToolCalls.length > 0 ? { serverToolCalls } : {}
     if (pendingFinishReason === 'tool_calls' || tcArray.length > 0) {
-      return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: finalUsage, emitted: emittedRef.value }
+      return { finishReason: 'tool_calls', content, reasoningContent, toolCalls: tcArray, usage: finalUsage, emitted: emittedRef.value, ...serverCallsField, ...titleField }
     }
     if (pendingFinishReason === 'length') {
-      return { finishReason: 'length', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value }
+      return { finishReason: 'length', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value, ...serverCallsField, ...titleField }
     }
-    return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value }
+    return { finishReason: 'stop', content, reasoningContent, toolCalls: [], usage: finalUsage, emitted: emittedRef.value, ...serverCallsField, ...titleField }
   }
 
   try {
@@ -249,7 +271,11 @@ export async function callDeepSeekStreamOnce(
         const line = buffer.slice(0, lineEnd).trim()
         buffer = buffer.slice(lineEnd + 1)
 
-        if (!line || line.startsWith(':')) continue
+        if (!line || line.startsWith(':')) {
+          // SSE keep-alive 注释必须重置空闲计时器（否则深度思考长首字会被误判超时）
+          if (line.startsWith(':')) resetIdleTimer()
+          continue
+        }
         if (!line.startsWith('data:')) continue
 
         const data = line.slice(5).trim()
@@ -303,13 +329,40 @@ export async function callDeepSeekStreamOnce(
             normalizedUsage = normaliseUsage(json.usage)
           }
 
+          // 内容安全拒答（Chat Completions 扩展：message.refusal / delta.refusal / finish_reason=content_filter）
+          const refusalDelta = typeof delta?.refusal === 'string'
+            ? delta.refusal
+            : typeof choice?.message?.refusal === 'string'
+              ? choice.message.refusal
+              : typeof choice?.refusal === 'string'
+                ? choice.refusal
+                : ''
+          if (refusalDelta) refusalReason += refusalDelta
+
+          // 官方联网工具 server_tool_calls（多轮历史需原样回传）
+          const serverCalls = delta?.server_tool_calls ?? choice?.message?.server_tool_calls ?? (json as Record<string, unknown>).server_tool_calls
+          if (Array.isArray(serverCalls)) serverToolCalls.push(...serverCalls)
+
+          // 官方会话标题（title:{enabled:true}）：流式在最后 chunk 的 delta.title，非流式在 message.title
+          const titleChunk = typeof delta?.title === 'string'
+            ? delta.title
+            : typeof choice?.message?.title === 'string'
+              ? choice.message.title
+              : typeof (json as Record<string, unknown>).title === 'string'
+                ? (json as Record<string, unknown>).title as string
+                : ''
+          if (titleChunk) responseTitle = titleChunk
+
           // ⚠ 不在此提前 return：OpenAI 规范下 finish_reason 在前、独立 usage 帧在后，
           // 必须记录 finish_reason 并继续读到 [DONE] / EOF 才能完整拿到第三方 API 的 usage。
           if (choice?.finish_reason) {
             const fr = choice.finish_reason
             if (fr === 'tool_calls') pendingFinishReason = 'tool_calls'
             else if (fr === 'length') pendingFinishReason = 'length'
-            else if (fr === 'stop') pendingFinishReason = 'stop'
+            else if (fr === 'content_filter' || fr === 'refusal') {
+              sawContentFilter = true
+              pendingFinishReason = 'stop'
+            } else if (fr === 'stop') pendingFinishReason = 'stop'
           }
         } catch {
           // 不完整的 JSON，跳过

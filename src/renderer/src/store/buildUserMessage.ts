@@ -14,6 +14,8 @@ interface BuildUserMessageParams {
   selectedComponentIds: string[]
   currentMode: string
   projectPath: string
+  /** Flash 原生多模态：附加图片将直接以 image_url 进入主推理链，无需提示调用 vision_analyze */
+  nativeImageInput?: boolean
 }
 
 /**
@@ -47,7 +49,9 @@ export async function buildUserMessage(params: BuildUserMessageParams): Promise<
     const parts: string[] = []
     if (imageFiles.length > 0) {
       const imgList = imageFiles.map((f) => `- ${f}`).join('\n')
-      parts.push(`📎 附加图片：\n${imgList}\n请使用 vision_analyze(file_path="图片路径", prompt="分析指令") 工具来分析以上图片内容。`)
+      parts.push(params.nativeImageInput
+        ? `📎 附加图片（已作为原生视觉输入直接提供，请直接看图理解，无需调用 vision_analyze）：\n${imgList}`
+        : `📎 附加图片：\n${imgList}\n请使用 vision_analyze(file_path="图片路径", prompt="分析指令") 工具来分析以上图片内容。`)
     }
     if (otherFiles.length > 0) {
       const fileList = otherFiles.map((f) => `- ${f}`).join('\n')

@@ -179,8 +179,12 @@ describe('持久化存储 store.ts', () => {
       } finally {
         vi.useRealTimers()
       }
-      await new Promise(r => setTimeout(r, 50))
-      const loaded = await loadConversations()
+      // 落盘是异步 I/O，满载下 50ms 可能不够 — 轮询等待最多 3s
+      let loaded = await loadConversations()
+      for (let i = 0; i < 30 && loaded.length === 0; i++) {
+        await new Promise(r => setTimeout(r, 100))
+        loaded = await loadConversations()
+      }
       expect(loaded.length).toBeGreaterThan(0)
       expect(loaded[0].id).toBe('c-29') // 最后一次的值
     })
