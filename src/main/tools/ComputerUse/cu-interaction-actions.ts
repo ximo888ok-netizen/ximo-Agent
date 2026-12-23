@@ -4,7 +4,20 @@ import type { ToolCall, ToolResult } from '@shared/types'
 import { piBridge } from './PiBridge'
 import { desktopEngineBridge } from './DesktopEngineBridge'
 import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
-import { error } from './cu-helpers'
+import { error, isSafetyInterruptError } from './cu-helpers'
+import { mapCapturePointToScreen, recordFullScreenCapture } from './cu-coord-mapper'
+
+function safetyAbortResult(toolCallId: string, action: string, e: unknown): ToolResult {
+  const msg = e instanceof Error ? e.message : String(e ?? '检测到用户接管或紧急停止')
+  return {
+    toolCallId,
+    toolName: 'computer_use',
+    content: `🛑 ${msg}`,
+    success: false,
+    error: msg,
+    metadata: { action, engine: 'ximo-desktop-engine', interrupted: true },
+  }
+}
 
 async function canUseDesktopEngine(): Promise<boolean> {
   if (desktopEngineBridge.ready) return true
@@ -31,7 +44,7 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
         elapsedMs?: number
       }>('uia_act', { query: ref, uiaAction: 'invoke' }, 10_000)
 
-      // 同步元素真实中心坐标到全屏独立虚拟光标
+      // 同步元素真实中心坐标到全屏独立虚拟光标（显式标注 physical 物理像素空间）
       if (typeof act.screenX === 'number' && typeof act.screenY === 'number' && (act.screenX > 0 || act.screenY > 0)) {
         void computerOverlay.emitAction({
           actionLabel: `点击元素 ${ref}`,
@@ -39,6 +52,7 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
           mode: 'acting',
           x: act.screenX,
           y: act.screenY,
+          coordSpace: 'physical',
           click: true,
         })
       }
@@ -46,12 +60,15 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
       // 事件驱动智能等待画面变化并回传低体积 JPEG
       let screenshot: string | undefined
       try {
-        const changed = await desktopEngineBridge.command<{ screenshot?: string }>(
+        const changed = await desktopEngineBridge.command<{ width?: number; height?: number; screenshot?: string }>(
           'wait_change',
           { timeoutMs: 700, maxDim: 1440, quality: 0.88 },
           3_000,
         )
         screenshot = changed.screenshot
+        if (changed.width && changed.height) {
+          await recordFullScreenCapture(changed.width, changed.height)
+        }
       } catch { /* 忽略截图异常 */ }
 
       return {
@@ -72,6 +89,7 @@ export async function doClickElement(toolCall: ToolCall): Promise<ToolResult> {
         },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'click_element', e)
       console.warn('[ComputerUse] 原生引擎 click_element 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -137,6 +155,7 @@ export async function doSetText(toolCall: ToolCall): Promise<ToolResult> {
           mode: 'turbo',
           x: act.screenX,
           y: act.screenY,
+          coordSpace: 'physical',
         })
       }
 
@@ -149,6 +168,7 @@ export async function doSetText(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'set_text', engine: 'ximo-desktop-engine', ref, textLength: text.length, elapsedMs: act.elapsedMs },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'set_text', e)
       console.warn('[ComputerUse] 原生引擎 set_text 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -175,6 +195,35 @@ export async function doReadText(toolCall: ToolCall): Promise<ToolResult> {
   const ref = (toolCall.arguments.ref as string) || ''
   if (!ref) return error(toolCall.id, 'read_text 需要 ref 参数')
 
+  // 原生引擎优先：支持 @uN 引用及控件名称直接从当前 UIA 树读取文本，避免发往不认识 @uN 的 PiBridge 报错
+  if (!/^@e\d+$/i.test(ref) && (await canUseDesktopEngine())) {
+    try {
+      const tree = await desktopEngineBridge.command<{
+        nodes?: Array<{ ref?: string; name?: string; automationId?: string; controlType?: string }>
+      }>('uia_tree', {}, 8_000)
+      const q = ref.trim().toLowerCase()
+      const hit = (tree.nodes ?? []).find(
+        (n) => (n.ref && n.ref.toLowerCase() === q)
+          || (n.automationId && n.automationId.toLowerCase() === q)
+          || (n.name && n.name.toLowerCase().includes(q)),
+      )
+      if (hit) {
+        const text = hit.name || hit.automationId || ''
+        return {
+          toolCallId: toolCall.id,
+          toolName: 'computer_use',
+          content: `## 📄 ${ref} 文本内容\n\n${text || '(无文本内容)'}`,
+          success: true,
+          displayType: 'text',
+          metadata: { action: 'read_text', engine: 'ximo-desktop-engine', ref, length: text.length },
+        }
+      }
+    } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'read_text', e)
+      console.warn('[ComputerUse] 原生引擎 read_text 失败，降级 PiBridge:', (e as Error).message)
+    }
+  }
+
   const result = await piBridge.command<string>('uiaReadText', { ref, offset: 0 }, 10_000)
   const text = typeof result === 'string' ? result : JSON.stringify(result)
 
@@ -189,8 +238,9 @@ export async function doReadText(toolCall: ToolCall): Promise<ToolResult> {
 // ── 直接鼠标控制 ──
 
 export async function doMouseClick(toolCall: ToolCall): Promise<ToolResult> {
-  const x = Number(toolCall.arguments.x) || 0
-  const y = Number(toolCall.arguments.y) || 0
+  const rawX = Number(toolCall.arguments.x) || 0
+  const rawY = Number(toolCall.arguments.y) || 0
+  const { x, y } = mapCapturePointToScreen(rawX, rawY)
   const button = (toolCall.arguments.button as string) || 'left'
   const clickCount = Number(toolCall.arguments.clickCount) || 1
 
@@ -210,6 +260,7 @@ export async function doMouseClick(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'mouse_click', engine: 'ximo-desktop-engine', x, y, button, clickCount, elapsedMs: res.elapsedMs },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'mouse_click', e)
       console.warn('[ComputerUse] 原生引擎 mouse_click 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -231,8 +282,7 @@ export async function doMouseClick(toolCall: ToolCall): Promise<ToolResult> {
 }
 
 export async function doMouseMove(toolCall: ToolCall): Promise<ToolResult> {
-  const x = Number(toolCall.arguments.x) || 0
-  const y = Number(toolCall.arguments.y) || 0
+  const { x, y } = mapCapturePointToScreen(Number(toolCall.arguments.x) || 0, Number(toolCall.arguments.y) || 0)
 
   if (await canUseDesktopEngine()) {
     try {
@@ -246,6 +296,7 @@ export async function doMouseMove(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'mouse_move', engine: 'ximo-desktop-engine', x, y },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'mouse_move', e)
       console.warn('[ComputerUse] 原生引擎 mouse_move 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -264,8 +315,12 @@ export async function doMouseMove(toolCall: ToolCall): Promise<ToolResult> {
 }
 
 export async function doMouseDrag(toolCall: ToolCall): Promise<ToolResult> {
-  const path = (toolCall.arguments.path as Array<{ x: number; y: number }>) || []
-  if (path.length < 2) return error(toolCall.id, 'mouse_drag 需要 path 参数（至少 2 个坐标点）')
+  const rawPath = (toolCall.arguments.path as Array<{ x: number; y: number }>) || []
+  if (rawPath.length < 2) return error(toolCall.id, 'mouse_drag 需要 path 参数（至少 2 个坐标点）')
+  const path = rawPath.map((p) => {
+    const mapped = mapCapturePointToScreen(p.x, p.y)
+    return { x: mapped.x, y: mapped.y }
+  })
 
   if (await canUseDesktopEngine()) {
     try {
@@ -279,6 +334,7 @@ export async function doMouseDrag(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'mouse_drag', engine: 'ximo-desktop-engine', pathLength: path.length },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'mouse_drag', e)
       console.warn('[ComputerUse] 原生引擎 mouse_drag 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -300,8 +356,9 @@ export async function doMouseDrag(toolCall: ToolCall): Promise<ToolResult> {
 }
 
 export async function doMouseScroll(toolCall: ToolCall): Promise<ToolResult> {
-  const x = Number(toolCall.arguments.x) || 0
-  const y = Number(toolCall.arguments.y) || 0
+  const rawX = Number(toolCall.arguments.x) || 0
+  const rawY = Number(toolCall.arguments.y) || 0
+  const { x, y } = (rawX > 0 || rawY > 0) ? mapCapturePointToScreen(rawX, rawY) : { x: 0, y: 0 }
   const scrollX = Number(toolCall.arguments.scrollX) || 0
   const scrollY = Number(toolCall.arguments.scrollY) || 0
 
@@ -317,6 +374,7 @@ export async function doMouseScroll(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'mouse_scroll', engine: 'ximo-desktop-engine', x, y, scrollX, scrollY },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'mouse_scroll', e)
       console.warn('[ComputerUse] 原生引擎 mouse_scroll 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -355,6 +413,7 @@ export async function doKeyPress(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'key_press', engine: 'ximo-desktop-engine', keys, elapsedMs: res.elapsedMs },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'key_press', e)
       console.warn('[ComputerUse] 原生引擎 key_press 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -390,6 +449,7 @@ export async function doKeyType(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'key_type', engine: 'ximo-desktop-engine', textLength: text.length, via: res.via, elapsedMs: res.elapsedMs },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'key_type', e)
       console.warn('[ComputerUse] 原生引擎 key_type 失败，降级 PiBridge:', (e as Error).message)
     }
   }
@@ -421,9 +481,14 @@ export async function doWait(toolCall: ToolCall): Promise<ToolResult> {
     try {
       const res = await desktopEngineBridge.command<{
         changed?: boolean
+        width?: number
+        height?: number
         screenshot?: string
         elapsedMs?: number
       }>('wait_change', { timeoutMs: Math.min(timeoutMs, 8_000), maxDim: 1440, quality: 0.88 }, timeoutMs + 2_000)
+      if (res.width && res.height) {
+        await recordFullScreenCapture(res.width, res.height)
+      }
       return {
         toolCallId: toolCall.id,
         toolName: 'computer_use',
@@ -436,6 +501,7 @@ export async function doWait(toolCall: ToolCall): Promise<ToolResult> {
         metadata: { action: 'wait', engine: 'ximo-desktop-engine', changed: Boolean(res.changed), elapsedMs: res.elapsedMs },
       }
     } catch (e) {
+      if (isSafetyInterruptError(e)) return safetyAbortResult(toolCall.id, 'wait', e)
       console.warn('[ComputerUse] 原生引擎 wait_change 失败，降级定时等待:', (e as Error).message)
     }
   }

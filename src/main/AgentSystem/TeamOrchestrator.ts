@@ -16,6 +16,8 @@ import { dispatchA2aTask } from './A2aClient'
 import { genId } from './gen-id'
 import {
   CRITIC_AGENT_ID,
+  type AgentApprovalPolicy,
+  type AgentMode,
   type AgentRolePreset,
   type AgentTeamRun,
   type AgentTeamStep,
@@ -25,6 +27,8 @@ import {
 export interface TeamRunDraft {
   title: string
   strategy: AgentTeamStrategy
+  mode?: AgentMode
+  approvalPolicy?: AgentApprovalPolicy
   workspacePath?: string
   steps: Array<{
     id?: string
@@ -45,6 +49,9 @@ const MAX_TEAM_STEPS = 12
 
 class TeamOrchestratorImpl {
   private runs: AgentTeamRun[] = []
+  private runOpts = new Map<string, { mode?: AgentMode; approvalPolicy?: AgentApprovalPolicy }>()
+  private runPromises = new Map<string, Promise<void>>()
+  private runControllers = new Map<string, AbortController>()
 
   private pushUpdate(): void {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -60,10 +67,53 @@ class TeamOrchestratorImpl {
     return this.runs.find((r) => r.id === id)
   }
 
-  /** 启动多 Agent 协作编排（支持立即返回或等待全部步骤与裁判综合完成） */
+  /** 中止运行中的协作编排及其所有活跃子实例 */
+  stopRun(id: string): { success: boolean } {
+    const run = this.getRun(id)
+    const ctrl = this.runControllers.get(id)
+    if (!run || !ctrl) return { success: false }
+    ctrl.abort()
+    for (const step of run.steps) {
+      if (step.instanceId && step.status === 'running') {
+        agentSystemStore.stopInstance(step.instanceId)
+      }
+      if (step.status === 'pending') {
+        step.status = 'error'
+        step.error = '已手动中止'
+      }
+    }
+    run.status = 'error'
+    run.error = '已手动中止'
+    run.finishedAt = Date.now()
+    this.pushUpdate()
+    return { success: true }
+  }
+
+  /** 等待已启动的团队编排完成（供 background_agent wait 动作使用，支持 AbortSignal） */
+  async waitForRun(id: string, signal?: AbortSignal): Promise<AgentTeamRun | undefined> {
+    const p = this.runPromises.get(id)
+    if (!p) return this.getRun(id)
+    if (!signal) {
+      await p
+      return this.getRun(id)
+    }
+    if (signal.aborted) return this.getRun(id)
+    await new Promise<void>((resolve) => {
+      const onAbort = (): void => resolve()
+      signal.addEventListener('abort', onAbort, { once: true })
+      void p.finally(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
+    return this.getRun(id)
+  }
+
+  /** 启动多 Agent 协作编排（支持立即返回或等待全部步骤与裁判综合完成；支持 signal 联动中止） */
   async startTeamRun(
     draft: TeamRunDraft,
     waitForCompletion = false,
+    signal?: AbortSignal,
   ): Promise<{ success: boolean; run?: AgentTeamRun; message?: string }> {
     const validSteps = (draft.steps ?? []).filter((s) => s.task?.trim())
     if (validSteps.length === 0) {
@@ -113,35 +163,54 @@ class TeamOrchestratorImpl {
       blackboard: {},
     }
 
+    const ctrl = new AbortController()
     this.runs.unshift(run)
+    this.runOpts.set(runId, { mode: draft.mode, approvalPolicy: draft.approvalPolicy })
+    this.runControllers.set(runId, ctrl)
     if (this.runs.length > MAX_TEAM_RUNS) this.runs = this.runs.slice(0, MAX_TEAM_RUNS)
     this.pushUpdate()
 
-    const execPromise = this.executeRun(run)
+    const onParentAbort = (): void => { this.stopRun(runId) }
+    if (waitForCompletion && signal) {
+      if (signal.aborted) onParentAbort()
+      else signal.addEventListener('abort', onParentAbort, { once: true })
+    }
+
+    const execPromise = this.executeRun(run, ctrl.signal)
+    this.runPromises.set(runId, execPromise)
     if (waitForCompletion) {
-      await execPromise
+      try {
+        await execPromise
+      } finally {
+        signal?.removeEventListener('abort', onParentAbort)
+      }
     } else {
       void execPromise
     }
     return { success: true, run }
   }
 
-  private async executeRun(run: AgentTeamRun): Promise<void> {
+  private async executeRun(run: AgentTeamRun, signal: AbortSignal): Promise<void> {
     try {
       if (run.strategy === 'pipeline') {
-        await this.executePipeline(run)
+        await this.executePipeline(run, signal)
       } else if (run.strategy === 'dag') {
-        await this.executeDag(run)
+        await this.executeDag(run, signal)
       } else if (run.strategy === 'best_of_n') {
-        await this.executeBestOfN(run)
+        await this.executeBestOfN(run, signal)
       } else {
-        await this.executeParallel(run)
+        await this.executeParallel(run, signal)
       }
 
-      const failed = run.steps.filter((s) => s.status === 'error')
-      run.status = failed.length > 0 && !run.synthesizedVerdict ? 'error' : 'completed'
-      if (failed.length > 0) {
-        run.error = `${failed.length}/${run.steps.length} 个步骤执行失败`
+      if (signal.aborted) {
+        run.status = 'error'
+        run.error = '已手动中止'
+      } else {
+        const failed = run.steps.filter((s) => s.status === 'error')
+        run.status = failed.length > 0 && !run.synthesizedVerdict ? 'error' : 'completed'
+        if (failed.length > 0) {
+          run.error = `${failed.length}/${run.steps.length} 个步骤执行失败`
+        }
       }
 
       const stepSummaries = run.steps
@@ -156,12 +225,21 @@ class TeamOrchestratorImpl {
       run.error = (e as Error).message.slice(0, 300)
     } finally {
       run.finishedAt = Date.now()
+      this.runOpts.delete(run.id)
+      this.runControllers.delete(run.id)
+      this.runPromises.delete(run.id)
       this.pushUpdate()
     }
   }
 
-  /** 执行单个步骤（支持本地 Swarm 实例与外部 A2A 联邦委派） */
-  private async runSingleStep(run: AgentTeamRun, step: AgentTeamStep, blackboardKeys?: string[]): Promise<void> {
+  /** 执行单个步骤（支持本地 Swarm 实例、并发槽位自动排队等待、以及外部 A2A 联邦委派） */
+  private async runSingleStep(run: AgentTeamRun, step: AgentTeamStep, signal: AbortSignal, blackboardKeys?: string[]): Promise<void> {
+    if (signal.aborted) {
+      step.status = 'error'
+      step.error = '已手动中止'
+      this.pushUpdate()
+      return
+    }
     step.status = 'running'
     this.pushUpdate()
 
@@ -176,7 +254,7 @@ class TeamOrchestratorImpl {
 
     // 外部 A2A 联邦委派分支
     if (step.a2aEndpoint?.trim()) {
-      const a2a = await dispatchA2aTask(step.a2aEndpoint, fullTask, step.a2aToken)
+      const a2a = await dispatchA2aTask(step.a2aEndpoint, fullTask, step.a2aToken, signal)
       if (!a2a.ok) {
         step.status = 'error'
         step.error = a2a.error || 'A2A 外部委派失败'
@@ -189,9 +267,14 @@ class TeamOrchestratorImpl {
       return
     }
 
-    const dispatched = await agentSystemStore.startInstance({
+    const inherited = this.runOpts.get(run.id)
+    // 若并行池暂时占满（12/12），优雅退避等待空位释放（最长等 5 分钟），避免多步团队无辜报错
+    const deadline = Date.now() + 300_000
+    let dispatched = await agentSystemStore.startInstance({
       agentId: step.agentId,
       task: fullTask,
+      mode: inherited?.mode,
+      approvalPolicy: inherited?.approvalPolicy,
       rolePreset: step.rolePreset,
       workspacePath: step.workspacePath,
       model: step.model,
@@ -199,9 +282,28 @@ class TeamOrchestratorImpl {
       source: { scheduleId: run.id, scheduleName: `Swarm · ${run.title}` },
     })
 
-    if (!dispatched.success || !dispatched.instance) {
+    while (!dispatched.success && dispatched.message?.includes('并行实例已达上限') && Date.now() < deadline && !signal.aborted) {
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, 1500)
+        signal.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true })
+      })
+      if (signal.aborted) break
+      dispatched = await agentSystemStore.startInstance({
+        agentId: step.agentId,
+        task: fullTask,
+        mode: inherited?.mode,
+        approvalPolicy: inherited?.approvalPolicy,
+        rolePreset: step.rolePreset,
+        workspacePath: step.workspacePath,
+        model: step.model,
+        teamRunId: run.id,
+        source: { scheduleId: run.id, scheduleName: `Swarm · ${run.title}` },
+      })
+    }
+
+    if (signal.aborted || !dispatched.success || !dispatched.instance) {
       step.status = 'error'
-      step.error = dispatched.message || '步骤启动失败'
+      step.error = signal.aborted ? '已手动中止' : (dispatched.message || '步骤启动失败')
       this.pushUpdate()
       return
     }
@@ -209,8 +311,12 @@ class TeamOrchestratorImpl {
     step.instanceId = dispatched.instance.id
     this.pushUpdate()
 
-    const finished = await agentSystemStore.waitForInstance(dispatched.instance.id)
-    if (!finished || finished.status !== 'completed') {
+    const finished = await agentSystemStore.waitForInstance(dispatched.instance.id, 600_000, signal)
+    if (signal.aborted) {
+      agentSystemStore.stopInstance(dispatched.instance.id)
+      step.status = 'error'
+      step.error = '已手动中止'
+    } else if (!finished || finished.status !== 'completed') {
       step.status = 'error'
       step.error = finished?.error || '步骤未完成'
     } else {
@@ -223,15 +329,16 @@ class TeamOrchestratorImpl {
     this.pushUpdate()
   }
 
-  private async executePipeline(run: AgentTeamRun): Promise<void> {
+  private async executePipeline(run: AgentTeamRun, signal: AbortSignal): Promise<void> {
     for (const step of run.steps) {
-      await this.runSingleStep(run, step)
+      if (signal.aborted) break
+      await this.runSingleStep(run, step, signal)
       if (step.status === 'error') break
     }
   }
 
-  private async executeParallel(run: AgentTeamRun): Promise<void> {
-    await Promise.all(run.steps.map((step) => this.runSingleStep(run, step, [])))
+  private async executeParallel(run: AgentTeamRun, signal: AbortSignal): Promise<void> {
+    await Promise.all(run.steps.map((step) => this.runSingleStep(run, step, signal, [])))
   }
 
   /**
@@ -240,10 +347,10 @@ class TeamOrchestratorImpl {
    * - 下游节点只注入其显式依赖的上游黑板键（防止无关上下文噪音）；
    * - 自动检测环依赖或上游失败阻断。
    */
-  private async executeDag(run: AgentTeamRun): Promise<void> {
+  private async executeDag(run: AgentTeamRun, signal: AbortSignal): Promise<void> {
     const byId = new Map(run.steps.map((s) => [s.id, s]))
 
-    while (true) {
+    while (!signal.aborted) {
       const pending = run.steps.filter((s) => s.status === 'pending')
       if (pending.length === 0) break
 
@@ -285,7 +392,7 @@ class TeamOrchestratorImpl {
           const depKeys = (step.dependsOn ?? [])
             .map((d) => byId.get(d)?.outputKey)
             .filter((k): k is string => Boolean(k))
-          return this.runSingleStep(run, step, depKeys)
+          return this.runSingleStep(run, step, signal, depKeys)
         })
       )
     }
@@ -296,8 +403,9 @@ class TeamOrchestratorImpl {
    * 1. 所有候选步骤全并行探索不同思路/实现路径；
    * 2. 自动拉起异构 DeepSeek-V4-Pro (max) 红队裁判节点综合对比所有候选产出并给出最优终稿。
    */
-  private async executeBestOfN(run: AgentTeamRun): Promise<void> {
-    await Promise.all(run.steps.map((step) => this.runSingleStep(run, step, [])))
+  private async executeBestOfN(run: AgentTeamRun, signal: AbortSignal): Promise<void> {
+    await Promise.all(run.steps.map((step) => this.runSingleStep(run, step, signal, [])))
+    if (signal.aborted) return
 
     const succeeded = run.steps.filter((s) => s.status === 'completed')
     if (succeeded.length === 0) return
@@ -321,7 +429,7 @@ class TeamOrchestratorImpl {
 
     run.steps.push(judgeStep)
     this.pushUpdate()
-    await this.runSingleStep(run, judgeStep, Object.keys(run.blackboard))
+    await this.runSingleStep(run, judgeStep, signal, Object.keys(run.blackboard))
     if (judgeStep.status === 'completed') {
       run.synthesizedVerdict = run.blackboard.synthesized_verdict || judgeStep.resultPreview || ''
     }

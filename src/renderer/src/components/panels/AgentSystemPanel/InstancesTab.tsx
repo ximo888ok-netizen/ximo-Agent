@@ -74,6 +74,7 @@ export function InstancesTab({
 
   const effectiveAgentId = agentId || definitions[0]?.id || ''
   const runningCount = instances.filter((i) => i.status === 'running' || i.status === 'awaiting_approval').length
+  const awaitingCount = instances.filter((i) => i.status === 'awaiting_approval' && i.pendingApproval).length
   const canStart = !starting && effectiveAgentId && task.trim().length > 0 && runningCount < 12
 
   const today = new Date().toDateString()
@@ -217,6 +218,33 @@ export function InstancesTab({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* 多实例待审批一键批量处理条 */}
+      {awaitingCount >= 2 && (
+        <div className="flex items-center justify-between gap-2 rounded-card border border-state-warning/35 bg-state-warning/10 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-state-warning">
+            <ShieldAlert size={13} />
+            <span>当前有 {awaitingCount} 个子 Agent 正在等待审批</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void window.api.agentSystem.approveAllInstances(true, false)}
+              className="btn-ghost rounded-control border border-border px-2.5 py-1 text-caption font-medium"
+            >
+              一键全部允许
+            </button>
+            <button
+              type="button"
+              onClick={() => void window.api.agentSystem.approveAllInstances(true, true)}
+              className="btn-liquid rounded-control px-2.5 py-1 text-caption font-medium"
+              title="全部放行，且当前运行中的所有子 Agent 后续不再弹窗询问"
+            >
+              全部放行 · 本轮免问
+            </button>
+          </div>
         </div>
       )}
 
@@ -424,9 +452,17 @@ export function InstancesTab({
                     <button
                       type="button"
                       onClick={() => onApprove(ins.id, ins.pendingApproval!.reqId, true)}
-                      className="btn-liquid rounded-control px-2.5 py-1 text-caption font-medium"
+                      className="btn-ghost rounded-control border border-accent/40 px-2.5 py-1 text-caption font-medium text-accent"
                     >
-                      允许执行
+                      允许一次
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.api.agentSystem.approveInstance(ins.id, ins.pendingApproval!.reqId, true, true)}
+                      className="btn-liquid rounded-control px-2.5 py-1 text-caption font-medium"
+                      title="放行本次，且该实例后续操作全程免打扰"
+                    >
+                      信任本实例
                     </button>
                   </div>
                 </div>

@@ -1,6 +1,6 @@
 # Ximo-Agent
 
-> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.3`  
+> **DeepSeek-V4.1 驱动的全能 AI Agent 桌面工作台** · `v1.5.4`  
 > 办公 / 编程 / 设计 三模式 · DeepSeek-V4.1-Flash-1214 / V4-Pro 能力分工路由 · Swarm v3 多 Agent 集群 · PTC 代码编排 · WebMCP · 自进化记忆 · 持续模式 · 独立应用隔离舱 · 四层记忆湖 · MCP 2.0  
 > 基于 Electron 33 + React 18 + TypeScript
 
@@ -846,6 +846,13 @@ npm run download-whisper   # 下载本地语音识别模型
 ---
 
 ## 更新日志
+
+### v1.5.4（2026-12-23）
+
+- **高分屏 / DPI 坐标映射修复**：新增 `cu-coord-mapper`，实现截图坐标 ↔ 物理屏幕像素双向映射；原生引擎返回 `sourceWidth` / `sourceHeight`；全屏 UIA 节点坐标与视觉截图坐标统一；Overlay 光标标注物理像素空间。
+- **Swarm 控制面加固**：`TeamOrchestrator` 支持 `stopRun` 手动中止并联动停止子实例；`WideSwarmEngine` 新增 `waitForRun`、429/5xx 退避重试、400 thinking 参数降级重试、`retryFailed` 同时重跑失败与未完成条目；Worktree 操作按仓库串行化消除 `.git/index.lock` 竞争。
+- **Agent 系统增强**：审批支持 `awaiting_approval` 活跃态、`trustSession` 与批量审批；`background_agent` 新增 `wait` 动作支持 `ins_*` / `team_*` / `wide_*` 阻塞等待并取回汇总产出；Swarm UI 仅活跃卡片订阅 IPC。
+- **构建加固**：`build:win` 改为严格模式校验原生 Rust 引擎产物；修复 `SwarmLiveCard` 订阅状态类型错误。
 
 ### v1.5.3（2026-12-23）
 

@@ -159,12 +159,30 @@ async function defaultRunPs(op: HarnessOp, env: Record<string, string> = {}, tim
 
 export class AppIsolationManager {
   private readonly sessions = new Map<string, IsolatedAppSession>()
+  /** 记录每个隔离会话最近一次截图的缩放尺寸，避免覆盖真实窗口宽高，并用于 click/scroll/type 坐标还原 */
+  private readonly captureDims = new Map<string, { w: number; h: number }>()
   private readonly run: HarnessRunner
   private readonly shotsDir: string
 
   constructor(deps: { run?: HarnessRunner; shotsDir?: string } = {}) {
     this.run = deps.run ?? defaultRunFast
     this.shotsDir = deps.shotsDir ?? join(tmpdir(), 'ximo-isolated-shots')
+  }
+
+  /** 将隔离窗口缩放截图坐标还原为窗口真实像素坐标（如 1440×810 → 1920×1080） */
+  private mapCaptureToWindow(session: IsolatedAppSession, x: number, y: number): { x: number; y: number } {
+    const cap = this.captureDims.get(session.id)
+    if (!cap || cap.w <= 0 || cap.h <= 0 || session.width <= 0 || session.height <= 0) {
+      return { x: Math.round(x), y: Math.round(y) }
+    }
+    const needScale = Math.abs(session.width - cap.w) > 2 || Math.abs(session.height - cap.h) > 2
+    if (!needScale || x < 0 || y < 0 || x > cap.w + 4 || y > cap.h + 4) {
+      return { x: Math.round(x), y: Math.round(y) }
+    }
+    return {
+      x: Math.max(0, Math.min(session.width - 1, Math.round((x * session.width) / cap.w))),
+      y: Math.max(0, Math.min(session.height - 1, Math.round((y * session.height) / cap.h))),
+    }
   }
 
   getSessions(): IsolatedAppSession[] {
@@ -309,8 +327,11 @@ export class AppIsolationManager {
       } catch { /* 测试注入模式可能不落盘 */ }
     }
 
-    session.width = Number(res.width ?? session.width)
-    session.height = Number(res.height ?? session.height)
+    const capW = Number(res.width ?? 0)
+    const capH = Number(res.height ?? 0)
+    if (capW > 0 && capH > 0) {
+      this.captureDims.set(session.id, { w: capW, h: capH })
+    }
     session.lastCaptureAt = Date.now()
     if (screenshot) session.lastScreenshot = screenshot
 
@@ -319,8 +340,8 @@ export class AppIsolationManager {
       deliveryMode: 'print-window',
       screenshot,
       ...(savedPath ? { savedPath } : {}),
-      width: session.width,
-      height: session.height,
+      width: capW || session.width,
+      height: capH || session.height,
     }
   }
 
@@ -333,24 +354,26 @@ export class AppIsolationManager {
   ): Promise<IsolatedActionResult> {
     const session = this.resolveSession(target)
     if (!session) return { ok: false, error: '未找到目标隔离软件，请先 isolated_attach' }
+    const pt = this.mapCaptureToWindow(session, x, y)
     const op: HarnessOp = doubleClick ? 'double_click' : 'click'
     const res = (await this.run(op, {
       XH_HWND: session.hwnd,
-      XH_X: String(Math.round(x)),
-      XH_Y: String(Math.round(y)),
+      XH_X: String(pt.x),
+      XH_Y: String(pt.y),
       XH_BTN: button,
     })) as Record<string, unknown> | null
     if (!res?.ok) return { ok: false, deliveryMode: 'post-message', error: String(res?.error || '后台点击失败') }
-    return { ok: true, deliveryMode: 'post-message', detail: `后台${doubleClick ? '双击' : '点击'} (${Math.round(x)}, ${Math.round(y)})` }
+    return { ok: true, deliveryMode: 'post-message', detail: `后台${doubleClick ? '双击' : '点击'} (${pt.x}, ${pt.y})` }
   }
 
   async scroll(target: string | undefined, x: number, y: number, delta: number): Promise<IsolatedActionResult> {
     const session = this.resolveSession(target)
     if (!session) return { ok: false, error: '未找到目标隔离软件，请先 isolated_attach' }
+    const pt = this.mapCaptureToWindow(session, x, y)
     const res = (await this.run('scroll', {
       XH_HWND: session.hwnd,
-      XH_X: String(Math.round(x)),
-      XH_Y: String(Math.round(y)),
+      XH_X: String(pt.x),
+      XH_Y: String(pt.y),
       XH_DELTA: String(Math.round(delta)),
     })) as Record<string, unknown> | null
     if (!res?.ok) return { ok: false, deliveryMode: 'post-message', error: String(res?.error || '后台滚动失败') }
@@ -360,11 +383,12 @@ export class AppIsolationManager {
   async typeText(target: string | undefined, text: string, x = -1, y = -1): Promise<IsolatedActionResult> {
     const session = this.resolveSession(target)
     if (!session) return { ok: false, error: '未找到目标隔离软件，请先 isolated_attach' }
+    const pt = x >= 0 && y >= 0 ? this.mapCaptureToWindow(session, x, y) : { x: Math.round(x), y: Math.round(y) }
     const res = (await this.run('type', {
       XH_HWND: session.hwnd,
       XH_TEXT_B64: Buffer.from(text, 'utf8').toString('base64'),
-      XH_X: String(Math.round(x)),
-      XH_Y: String(Math.round(y)),
+      XH_X: String(pt.x),
+      XH_Y: String(pt.y),
     })) as Record<string, unknown> | null
     if (!res?.ok) return { ok: false, deliveryMode: 'post-message', error: String(res?.error || '后台文本输入失败') }
     return { ok: true, deliveryMode: 'post-message', detail: `已通过 WM_CHAR 静默输入 ${text.length} 字符` }
@@ -425,6 +449,7 @@ export class AppIsolationManager {
       XH_H: String(r.height),
     }).catch(() => {})
     this.sessions.delete(session.id)
+    this.captureDims.delete(session.id)
     return { ok: true, releasedId: session.id }
   }
 

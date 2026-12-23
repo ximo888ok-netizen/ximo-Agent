@@ -10,6 +10,7 @@ import {
   WORKER_AGENT_ID,
   resolveComputerUseMode,
   resolveExecutionTarget,
+  type AgentApprovalPolicy,
   type AgentComputerUseMode,
   type AgentDefinition,
   type AgentExecutionTarget,
@@ -44,6 +45,8 @@ export interface InstanceDraft {
   agentId?: string
   task: string
   mode?: AgentMode
+  /** 可选覆盖审批策略（如从主对话继承 yolo / safe，避免重复弹窗） */
+  approvalPolicy?: AgentApprovalPolicy
   workspacePath?: string
   executionTarget?: AgentExecutionTarget
   computerUseMode?: AgentComputerUseMode
@@ -72,6 +75,10 @@ class AgentSystemStoreImpl {
   private controllers = new Map<string, AbortController>()
   /** Swarm v3 运行中实例的实时纠偏消息队列（不杀死实例，下轮自动注入） */
   private steeringQueues = new Map<string, string[]>()
+  /** 本次运行期间用户已勾选「信任本实例」的实例 ID（后续工具调用免审批） */
+  private trustedInstanceIds = new Set<string>()
+  /** 审批系统通知防刷屏节流时间戳 */
+  private lastApprovalNotifyAt = 0
   /** 记录每个实例启动时使用的有效定义快照，供 resumeInstance 唤醒续跑复用 */
   private instanceDefs = new Map<string, AgentDefinition>()
   private desktopQueue: QueuedRun[] = []
@@ -102,25 +109,36 @@ class AgentSystemStoreImpl {
   async getWebhookInfo(): Promise<{ url: string; token: string; running: boolean }> { return this.webhook.getInfo() }
   async rotateWebhookToken(): Promise<{ url: string; token: string }> { return this.webhook.rotate() }
 
-  /** 等待指定实例进入终态（completed / error），供团队编排与主对话工具使用 */
-  async waitForInstance(instanceId: string, timeoutMs = 600_000): Promise<AgentInstance | null> {
+  /** 等待指定实例进入终态（completed / error），支持 AbortSignal 及时取消等待 */
+  async waitForInstance(instanceId: string, timeoutMs = 600_000, signal?: AbortSignal): Promise<AgentInstance | null> {
     await this.registry.loadInstances()
     const existing = this.registry.instances.find((i) => i.id === instanceId)
     if (!existing) return null
     if (existing.status === 'completed' || existing.status === 'error') return existing
+    if (signal?.aborted) return existing
 
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const cleanup = (): void => {
+        clearTimeout(timer)
         this.completionWaiters.get(instanceId)?.delete(onDone)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const timer = setTimeout(() => {
+        cleanup()
         resolve(this.registry.instances.find((i) => i.id === instanceId) ?? null)
       }, timeoutMs)
       const onDone = (ins: AgentInstance): void => {
-        clearTimeout(timer)
+        cleanup()
         resolve(ins)
+      }
+      const onAbort = (): void => {
+        cleanup()
+        resolve(this.registry.instances.find((i) => i.id === instanceId) ?? null)
       }
       const set = this.completionWaiters.get(instanceId) ?? new Set()
       set.add(onDone)
       this.completionWaiters.set(instanceId, set)
+      signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
 
@@ -174,6 +192,7 @@ class AgentSystemStoreImpl {
       ...(draft.model?.trim() ? { model: draft.model.trim() } : {}),
       ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
       ...(draft.mode ? { mode: draft.mode } : {}),
+      ...(draft.approvalPolicy ? { approvalPolicy: draft.approvalPolicy } : {}),
       ...(draft.workspacePath ? { workspacePath: draft.workspacePath } : {}),
       ...(draft.executionTarget ? { executionTarget: draft.executionTarget } : {}),
       ...(draft.computerUseMode ? { computerUseMode: draft.computerUseMode } : {}),
@@ -316,8 +335,11 @@ class AgentSystemStoreImpl {
     return { success: true, instance: ins, message: `已唤醒实例 ${instanceId} 原地续跑` }
   }
 
-  /** 响应后台实例的交互式审批（同时支持本地 agentLoop 与远程 ximo-OS 实例） */
-  respondApproval(instanceId: string, reqId: string, allow: boolean): { success: boolean } {
+  /** 响应后台实例的交互式审批（支持 trustSession：信任该实例本次后续全部操作免打扰） */
+  respondApproval(instanceId: string, reqId: string, allow: boolean, trustSession = false): { success: boolean } {
+    if (allow && trustSession) {
+      this.trustedInstanceIds.add(instanceId)
+    }
     const ins = this.registry.instances.find((i) => i.id === instanceId)
     if (ins?.executionTarget === 'remote-host' && ins.pendingApproval?.reqId === reqId) {
       hostClient.respondApproval(reqId, allow)
@@ -330,6 +352,25 @@ class AgentSystemStoreImpl {
     const ok = this.approvalGate.respond(ins, instanceId, reqId, allow)
     if (ok) this.pushInstanceUpdate()
     return { success: ok }
+  }
+
+  /** 一键批量处理当前所有待审批的子 Agent（支持同时信任本轮全部实例） */
+  approveAllPending(allow: boolean, trustAll = false): { success: boolean; count: number } {
+    let count = 0
+    for (const ins of this.registry.instances) {
+      if (ins.status === 'awaiting_approval' && ins.pendingApproval) {
+        const res = this.respondApproval(ins.id, ins.pendingApproval.reqId, allow, allow && trustAll)
+        if (res.success) count++
+      }
+    }
+    if (allow && trustAll) {
+      for (const ins of this.registry.instances) {
+        if (ins.status === 'running' || ins.status === 'queued') {
+          this.trustedInstanceIds.add(ins.id)
+        }
+      }
+    }
+    return { success: true, count }
   }
 
   private async runInstance(
@@ -354,28 +395,36 @@ class AgentSystemStoreImpl {
       pushInstanceActivity(instance.id, activity)
     }
 
-    const requestLocalApproval = (tool: string, summary: string): Promise<boolean> =>
-      this.approvalGate.request(instance, tool, summary, {
+    const requestLocalApproval = (tool: string, summary: string): Promise<boolean> => {
+      if (this.trustedInstanceIds.has(instance.id)) {
+        return Promise.resolve(true)
+      }
+      return this.approvalGate.request(instance, tool, summary, {
         onActivity: pushActivity,
         onUpdate: () => this.pushInstanceUpdate(),
         onNotify: () => {
-          this.notify(`${def.emoji || '🤖'} ${def.name} · 请求审批`, `${tool}: ${summary.slice(0, 90)}`)
+          const now = Date.now()
+          if (now - this.lastApprovalNotifyAt >= 4000) {
+            this.lastApprovalNotifyAt = now
+            this.notify(`${def.emoji || '🤖'} ${def.name} · 请求审批`, `${tool}: ${summary.slice(0, 90)}`)
+          }
           if (instance.pendingApproval) void pushImApprovalNotice(instance, instance.pendingApproval)
         },
       })
+    }
 
     try {
       const workContext = await buildWorkContext(this.registry.instances)
       const target = resolveExecutionTarget(def)
 
-      // 编程模式自动启用 Git Worktree 隔离沙箱（只读 explorer / critic 不建多余分支）
+      // 仅对显式 useWorktree 或 coding 模式下的工程工人（worker）启用 Git Worktree 沙箱
+      // 避免只读探索/审查型子 Agent（explorer / critic / general）白建大量空分支与目录
       let effectiveDef = def
-      const isReadOnlyRole = instance.rolePreset === 'explorer' || instance.rolePreset === 'critic'
       const shouldCreateWorktree =
         opts?.useWorktree !== false
         && !instance.worktree
         && target === 'local'
-        && (opts?.useWorktree === true || (!isReadOnlyRole && def.mode === 'coding'))
+        && (opts?.useWorktree === true || (instance.rolePreset === 'worker' && def.mode === 'coding'))
         && Boolean(def.workspacePath?.trim())
 
       if (shouldCreateWorktree && def.workspacePath?.trim()) {
@@ -434,7 +483,13 @@ class AgentSystemStoreImpl {
 
       if (instance.worktree) {
         const diff = await inspectWorktreeDiff(instance.worktree.worktreePath)
-        instance.worktree = { ...instance.worktree, ...diff }
+        if (diff.changedFiles === 0) {
+          // 零文件改动时自动回收空 Worktree 与临时分支，不污染用户 Git 仓库
+          await discardWorktreeSandbox(instance.worktree).catch(() => {})
+          instance.worktree = undefined
+        } else {
+          instance.worktree = { ...instance.worktree, ...diff }
+        }
       }
 
       instance.status = 'completed'
@@ -473,6 +528,7 @@ class AgentSystemStoreImpl {
       this.approvalGate.clear(instance.id)
       this.controllers.delete(instance.id)
       this.steeringQueues.delete(instance.id)
+      this.trustedInstanceIds.delete(instance.id)
       instance.activity = undefined
       await this.registry.saveInstances()
       this.pushInstanceUpdate()

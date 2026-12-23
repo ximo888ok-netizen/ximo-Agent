@@ -98,15 +98,37 @@ export const SwarmLiveCard = memo(function SwarmLiveCard({ item }: { item: ToolI
     } catch { /* ignore */ }
   }, [action, targetWideId, targetTeamId, targetInsId, args.title, args.task])
 
+  const isWideCard = action === 'wide_swarm' || Boolean(targetWideId)
+  const isTeamCard = action === 'team' || Boolean(targetTeamId)
+  const isDispatchCard = action === 'dispatch' || Boolean(targetInsId)
+
+  // 仅在卡片处于运行/调用中时订阅对应 IPC 频道，已终结的历史卡片自动退订，杜绝长对话 IPC 风暴
+  const needsLiveSub =
+    item.status === 'running'
+    || (isWideCard && (!wideRun || wideRun.status === 'running'))
+    || (isTeamCard && (!teamRun || teamRun.status === 'running'))
+    || (isDispatchCard && (!instance || instance.status === 'running' || instance.status === 'queued' || instance.status === 'awaiting_approval'))
+
   useEffect(() => {
     void refresh()
-    const offIns = window.api.agentSystem.onInstancesUpdated(() => { void refresh() })
-    const offWide = window.api.agentSystem.onWideSwarmUpdated(() => { void refresh() })
-    const offAct = window.api.agentSystem.onInstanceActivity((ev) => {
-      if (instance && ev.instanceId === instance.id) setLiveActivity(ev.activity)
-    })
-    return () => { offIns(); offWide(); offAct() }
-  }, [refresh, instance?.id])
+  }, [refresh])
+
+  useEffect(() => {
+    if (!needsLiveSub) return
+    const unsubs: Array<() => void> = []
+    if (isWideCard) {
+      unsubs.push(window.api.agentSystem.onWideSwarmUpdated(() => { void refresh() }))
+    } else if (isTeamCard || isDispatchCard) {
+      unsubs.push(window.api.agentSystem.onInstancesUpdated(() => { void refresh() }))
+    }
+    if (isDispatchCard && instance?.id) {
+      const targetId = instance.id
+      unsubs.push(window.api.agentSystem.onInstanceActivity((ev) => {
+        if (ev.instanceId === targetId) setLiveActivity(ev.activity)
+      }))
+    }
+    return () => { unsubs.forEach((fn) => fn()) }
+  }, [needsLiveSub, isWideCard, isTeamCard, isDispatchCard, instance?.id, refresh])
 
   const openConv = (convId?: string, mode?: 'office' | 'coding' | 'design'): void => {
     if (!convId) return
@@ -151,7 +173,9 @@ export const SwarmLiveCard = memo(function SwarmLiveCard({ item }: { item: ToolI
             {wideRun.status !== 'running' && failCount > 0 && (
               <button
                 type="button"
-                onClick={() => void window.api.agentSystem.retryWideSwarm(wideRun.id)}
+                onClick={() => {
+                  void window.api.agentSystem.retryWideSwarm(wideRun.id).then(() => { void refresh() })
+                }}
                 className="flex items-center gap-1 rounded-control bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent/25"
               >
                 <RotateCw size={10} /> 重试 {failCount} 项

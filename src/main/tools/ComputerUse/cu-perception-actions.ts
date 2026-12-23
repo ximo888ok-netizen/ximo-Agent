@@ -14,6 +14,7 @@ import { desktopEngineBridge } from './DesktopEngineBridge'
 import { appIsolationManager } from './AppIsolation/AppIsolationManager'
 import { persistentWin32Worker } from './AppIsolation/PersistentWin32Worker'
 import { formatOutlineFull, formatOutlineCompact } from './outline-formatters'
+import { recordFullScreenCapture, mapScreenPointToCapture } from './cu-coord-mapper'
 
 interface EngineUiNode {
   ref: string
@@ -76,14 +77,15 @@ function buildPiLookArgs(rootRef: string, opts: { readText?: 'auto' | 'never'; i
   }
 }
 
-function formatEngineNodes(nodes: EngineUiNode[], maxCount: number): string {
+function formatEngineNodes(nodes: EngineUiNode[], maxCount: number, mapToCapture = false): string {
   const slice = nodes.slice(0, maxCount)
   if (slice.length === 0) return '(未检测到可交互 UIA 控件)'
   return slice
     .map((n) => {
       const pats = n.patterns?.length ? ` [${n.patterns.join(',')}]` : ''
       const label = n.name || n.automationId || '(无标题)'
-      return `- ${n.ref} **${n.controlType}** "${label}" @(${n.screenX},${n.screenY})${pats}`
+      const pt = mapToCapture ? mapScreenPointToCapture(n.screenX, n.screenY) : { x: n.screenX, y: n.screenY }
+      return `- ${n.ref} **${n.controlType}** "${label}" @(${pt.x},${pt.y})${pats}`
     })
     .join('\n')
 }
@@ -256,10 +258,12 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
   if (highDetail && !windowArg) {
     const pngCap = await captureViaElectronDesktopCapturer(true)
     if (pngCap?.screenshot) {
+      const geom = await recordFullScreenCapture(pngCap.width, pngCap.height)
+      const mapHint = geom && (geom.screenW !== geom.imageW) ? ` · 已自动映射物理屏 ${geom.screenW}×${geom.screenH}` : ''
       return {
         toolCallId: toolCall.id,
         toolName: 'computer_use',
-        content: `## 🖼️ 屏幕截图（${pngCap.width}×${pngCap.height} · 无损 PNG 高清模式）`,
+        content: `## 🖼️ 屏幕截图（${pngCap.width}×${pngCap.height} · 无损 PNG 高清模式${mapHint}）`,
         success: true,
         displayType: 'text',
         screenshot: pngCap.screenshot,
@@ -272,6 +276,8 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
       const cap = await desktopEngineBridge.command<{
         width: number
         height: number
+        sourceWidth?: number
+        sourceHeight?: number
         screenshot: string
         diffScore?: number
         unchanged?: boolean
@@ -279,8 +285,10 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
       }>('capture', { maxDim: 1440, quality: 0.88 }, 8_000)
 
       if (cap?.screenshot) {
+        const geom = await recordFullScreenCapture(cap.width, cap.height, cap.sourceWidth, cap.sourceHeight)
+        const mapHint = geom && (geom.screenW !== geom.imageW) ? ` · 已自动映射物理屏 ${geom.screenW}×${geom.screenH}` : ''
         const lines = [
-          `## 📸 屏幕截图（${cap.width}×${cap.height} · JPEG · ${cap.elapsedMs ?? 0}ms）`,
+          `## 📸 屏幕截图（${cap.width}×${cap.height} · JPEG · ${cap.elapsedMs ?? 0}ms${mapHint}）`,
         ]
         if (cap.unchanged) {
           lines.push('> 提示：画面与上一帧几乎一致（变化分 < 1.5），若上步操作未生效请检查目标窗口状态。')
@@ -313,10 +321,12 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
   if (!windowArg) {
     const electronCap = await captureViaElectronDesktopCapturer(highDetail)
     if (electronCap?.screenshot) {
+      const geom = await recordFullScreenCapture(electronCap.width, electronCap.height)
+      const mapHint = geom && (geom.screenW !== geom.imageW) ? ` · 已自动映射物理屏 ${geom.screenW}×${geom.screenH}` : ''
       return {
         toolCallId: toolCall.id,
         toolName: 'computer_use',
-        content: `## 📸 屏幕截图（${electronCap.width}×${electronCap.height} · Electron 内置全屏捕获）`,
+        content: `## 📸 屏幕截图（${electronCap.width}×${electronCap.height} · Electron 内置全屏捕获${mapHint}）`,
         success: true,
         displayType: 'text',
         screenshot: electronCap.screenshot,
@@ -375,6 +385,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
   if (windowArg) {
     const electronCap = await captureViaElectronDesktopCapturer(highDetail)
     if (electronCap?.screenshot) {
+      await recordFullScreenCapture(electronCap.width, electronCap.height)
       return {
         toolCallId: toolCall.id,
         toolName: 'computer_use',
@@ -391,6 +402,7 @@ export async function doScreenshot(toolCall: ToolCall): Promise<ToolResult> {
     try {
       const cap = (await persistentWin32Worker.call('screen_capture', { maxDim: 1440, quality: 88 }, 15_000)) as Record<string, unknown> | null
       if (cap?.ok && typeof cap.screenshot === 'string' && cap.screenshot) {
+        await recordFullScreenCapture(Number(cap.width ?? 0), Number(cap.height ?? 0))
         return {
           toolCallId: toolCall.id,
           toolName: 'computer_use',
@@ -459,13 +471,16 @@ export async function doObserve(toolCall: ToolCall): Promise<ToolResult> {
         }>('uia_tree', hwnd ? { hwnd } : {}, 10_000),
       ])
 
+      if (!hwnd) {
+        await recordFullScreenCapture(cap.width, cap.height)
+      }
       const nodes = tree.nodes ?? []
       const lines = [
         `## 🔍 UI 观察${window ? ` — ${window}` : ''}（原生引擎 · 截图 ${cap.elapsedMs ?? 0}ms + UIA ${tree.elapsedMs ?? 0}ms）`,
         '',
         `**stateId:** \`${tree.stateId}\`（共 ${nodes.length} 个交互控件${tree.unchanged ? ' · 控件树未变' : ''}）`,
         '',
-        formatEngineNodes(nodes, 80),
+        formatEngineNodes(nodes, 80, !hwnd),
       ]
 
       return {

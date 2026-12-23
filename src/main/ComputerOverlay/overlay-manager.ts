@@ -20,6 +20,8 @@ export interface OverlayActionPayload {
   mode?: OverlayVisualMode
   x?: number
   y?: number
+  /** 坐标空间：physical=物理像素（需除以 DPI scaleFactor）；dip=逻辑像素（默认按智能探测兼容旧调用） */
+  coordSpace?: 'physical' | 'dip'
   click?: boolean
   dragPath?: Array<{ x: number; y: number }>
 }
@@ -135,14 +137,21 @@ class ComputerOverlayManagerImpl {
     }
   }
 
-  private toDipPoint(rawX: number, rawY: number): { x: number; y: number } {
+  private toDipPoint(rawX: number, rawY: number, coordSpace?: 'physical' | 'dip'): { x: number; y: number } {
     try {
       const display = screen.getPrimaryDisplay()
       const sf = display.scaleFactor || 1
       const { width, height } = display.bounds
-      // 若传入坐标超出 DIP 范围但落在物理像素范围内，则按缩放比换算为 DIP
-      const x = rawX > width && rawX <= width * sf + 20 ? rawX / sf : rawX
-      const y = rawY > height && rawY <= height * sf + 20 ? rawY / sf : rawY
+      let x = rawX
+      let y = rawY
+      if (coordSpace === 'physical') {
+        x = rawX / sf
+        y = rawY / sf
+      } else if (coordSpace !== 'dip') {
+        // 兼容未传 coordSpace 的旧调用：超出 DIP 范围但落在物理像素范围时换算为 DIP
+        if (rawX > width && rawX <= width * sf + 20) x = rawX / sf
+        if (rawY > height && rawY <= height * sf + 20) y = rawY / sf
+      }
       return {
         x: Math.max(4, Math.min(width - 4, Math.round(x))),
         y: Math.max(4, Math.min(height - 4, Math.round(y))),
@@ -174,12 +183,12 @@ class ComputerOverlayManagerImpl {
 
     let pt: { x: number; y: number } | undefined
     if (typeof action.x === 'number' && typeof action.y === 'number') {
-      pt = this.toDipPoint(action.x, action.y)
+      pt = this.toDipPoint(action.x, action.y, action.coordSpace)
       this.lastX = pt.x
       this.lastY = pt.y
     }
 
-    const dragPath = action.dragPath?.map((p) => this.toDipPoint(p.x, p.y))
+    const dragPath = action.dragPath?.map((p) => this.toDipPoint(p.x, p.y, action.coordSpace))
     const effectiveMode = action.mode ?? this.visualMode
     const effectiveMs = prefs.speedOverrideMs ?? this.cursorMs
 
@@ -238,6 +247,7 @@ class ComputerOverlayManagerImpl {
         mode: p.mode,
         x: p.x,
         y: p.y,
+        coordSpace: 'dip',
         click: p.click,
       })
       await new Promise((r) => setTimeout(r, 850))

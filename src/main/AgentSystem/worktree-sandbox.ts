@@ -38,19 +38,35 @@ export async function detectGitRepoRoot(dir: string): Promise<string | null> {
   }
 }
 
+const repoLocks = new Map<string, Promise<unknown>>()
+
+/** 同一 Git 仓库串行执行 worktree/branch 变更，彻底消除 12 路并行触发 .git/index.lock 竞争 */
+function withRepoLock<T>(repoRoot: string, task: () => Promise<T>): Promise<T> {
+  const key = repoRoot.toLowerCase()
+  const prev = repoLocks.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => undefined).then(task)
+  repoLocks.set(key, next)
+  void next.finally(() => {
+    if (repoLocks.get(key) === next) repoLocks.delete(key)
+  })
+  return next
+}
+
 /** 为后台编程实例创建独立 Git Worktree 沙箱 */
 export async function createWorktreeSandbox(workspacePath: string, instanceId: string): Promise<WorktreeInfo | null> {
   const repoRoot = await detectGitRepoRoot(workspacePath)
   if (!repoRoot) return null
 
-  const safeId = instanceId.replace(/[^A-Za-z0-9_-]/g, '')
-  const baseDir = join(repoRoot, '.ximo-worktrees')
-  mkdirSync(baseDir, { recursive: true })
-  const worktreePath = join(baseDir, safeId)
-  const branchName = `ximo-agent/${safeId}`
+  return withRepoLock(repoRoot, async () => {
+    const safeId = instanceId.replace(/[^A-Za-z0-9_-]/g, '')
+    const baseDir = join(repoRoot, '.ximo-worktrees')
+    mkdirSync(baseDir, { recursive: true })
+    const worktreePath = join(baseDir, safeId)
+    const branchName = `ximo-agent/${safeId}`
 
-  await runGit(repoRoot, ['worktree', 'add', '-b', branchName, worktreePath, 'HEAD'])
-  return { repoRoot, worktreePath, branchName }
+    await runGit(repoRoot, ['worktree', 'add', '-b', branchName, worktreePath, 'HEAD'])
+    return { repoRoot, worktreePath, branchName }
+  })
 }
 
 /** 统计 Worktree 沙箱内的文件变更摘要 */
@@ -70,28 +86,34 @@ export async function inspectWorktreeDiff(worktreePath: string): Promise<{ chang
 
 /** 一键将 Worktree 沙箱变更提交并合并回主分支，然后清理沙箱 */
 export async function mergeWorktreeSandbox(info: WorktreeInfo): Promise<{ ok: boolean; message: string }> {
-  try {
-    const status = await runGit(info.worktreePath, ['status', '--short'])
-    if (status.trim()) {
-      await runGit(info.worktreePath, ['add', '-A'])
-      await runGit(info.worktreePath, ['commit', '-m', `chore(ximo-agent): ${info.branchName}`])
+  return withRepoLock(info.repoRoot, async () => {
+    try {
+      const status = await runGit(info.worktreePath, ['status', '--short'])
+      if (status.trim()) {
+        await runGit(info.worktreePath, ['add', '-A'])
+        await runGit(info.worktreePath, ['commit', '-m', `chore(ximo-agent): ${info.branchName}`])
+      }
+      await runGit(info.repoRoot, ['merge', '--no-ff', info.branchName, '-m', `merge(ximo-agent): ${info.branchName}`])
+      await runGit(info.repoRoot, ['worktree', 'remove', '--force', info.worktreePath]).catch(() => {})
+      await runGit(info.repoRoot, ['worktree', 'prune']).catch(() => {})
+      await runGit(info.repoRoot, ['branch', '-D', info.branchName]).catch(() => {})
+      return { ok: true, message: `已将 ${info.branchName} 合并至当前分支并清理沙箱` }
+    } catch (e) {
+      return { ok: false, message: `合并失败：${(e as Error).message}` }
     }
-    await runGit(info.repoRoot, ['merge', '--no-ff', info.branchName, '-m', `merge(ximo-agent): ${info.branchName}`])
-    await discardWorktreeSandbox(info)
-    return { ok: true, message: `已将 ${info.branchName} 合并至当前分支并清理沙箱` }
-  } catch (e) {
-    return { ok: false, message: `合并失败：${(e as Error).message}` }
-  }
+  })
 }
 
 /** 丢弃并清理 Worktree 沙箱与临时分支 */
 export async function discardWorktreeSandbox(info: WorktreeInfo): Promise<{ ok: boolean; message: string }> {
-  try {
-    await runGit(info.repoRoot, ['worktree', 'remove', '--force', info.worktreePath]).catch(() => {})
-    await runGit(info.repoRoot, ['worktree', 'prune']).catch(() => {})
-    await runGit(info.repoRoot, ['branch', '-D', info.branchName]).catch(() => {})
-    return { ok: true, message: `已清理沙箱 ${info.branchName}` }
-  } catch (e) {
-    return { ok: false, message: `清理失败：${(e as Error).message}` }
-  }
+  return withRepoLock(info.repoRoot, async () => {
+    try {
+      await runGit(info.repoRoot, ['worktree', 'remove', '--force', info.worktreePath]).catch(() => {})
+      await runGit(info.repoRoot, ['worktree', 'prune']).catch(() => {})
+      await runGit(info.repoRoot, ['branch', '-D', info.branchName]).catch(() => {})
+      return { ok: true, message: `已清理沙箱 ${info.branchName}` }
+    } catch (e) {
+      return { ok: false, message: `清理失败：${(e as Error).message}` }
+    }
+  })
 }

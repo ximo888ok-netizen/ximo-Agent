@@ -9,13 +9,17 @@ import {
 import { doBatchActions } from './cu-batch-action'
 import { ISOLATED_ACTIONS, handleIsolatedAction } from './cu-isolated-actions'
 import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
+import { mapCapturePointToScreen } from './cu-coord-mapper'
 
-/** 将 computer_use 单步动作同步映射到全屏四边泛光与独立虚拟光标 */
+/** 将 computer_use 单步动作同步映射到全屏四边泛光与独立虚拟光标（使用映射后的物理像素坐标） */
 function syncOverlayForAction(toolCall: ToolCall): void {
   const args = toolCall.arguments
   const action = String(args.action || '')
-  const x = typeof args.x === 'number' ? args.x : undefined
-  const y = typeof args.y === 'number' ? args.y : undefined
+  const rawX = typeof args.x === 'number' ? args.x : undefined
+  const rawY = typeof args.y === 'number' ? args.y : undefined
+  const mappedPt = rawX !== undefined && rawY !== undefined ? mapCapturePointToScreen(rawX, rawY) : undefined
+  const x = mappedPt?.x
+  const y = mappedPt?.y
 
   switch (action) {
     case 'mouse_click':
@@ -25,6 +29,7 @@ function syncOverlayForAction(toolCall: ToolCall): void {
         mode: 'acting',
         x,
         y,
+        coordSpace: 'physical',
         click: true,
       })
       return
@@ -35,10 +40,15 @@ function syncOverlayForAction(toolCall: ToolCall): void {
         mode: 'turbo',
         x,
         y,
+        coordSpace: 'physical',
       })
       return
     case 'mouse_drag': {
-      const path = Array.isArray(args.path) ? (args.path as Array<{ x: number; y: number }>) : []
+      const rawPath = Array.isArray(args.path) ? (args.path as Array<{ x: number; y: number }>) : []
+      const path = rawPath.map((p) => {
+        const pt = mapCapturePointToScreen(p.x, p.y)
+        return { x: pt.x, y: pt.y }
+      })
       const end = path[path.length - 1]
       void computerOverlay.emitAction({
         actionLabel: `拖拽 (${path.length} 点)`,
@@ -46,6 +56,7 @@ function syncOverlayForAction(toolCall: ToolCall): void {
         mode: 'acting',
         x: end?.x,
         y: end?.y,
+        coordSpace: 'physical',
         dragPath: path,
       })
       return
@@ -57,6 +68,7 @@ function syncOverlayForAction(toolCall: ToolCall): void {
         mode: 'turbo',
         x,
         y,
+        coordSpace: 'physical',
       })
       return
     case 'click_element':

@@ -9,6 +9,9 @@
 
 import type { ToolCall, ToolResult } from '@shared/types'
 import { desktopEngineBridge } from './DesktopEngineBridge'
+import { computerOverlay } from '@main/ComputerOverlay/overlay-manager'
+import { mapCapturePointToScreen, recordFullScreenCapture } from './cu-coord-mapper'
+import { isSafetyInterruptError } from './cu-helpers'
 
 /** 单次 batch 允许的最大步骤数，防止模型一次塞入过长盲操序列 */
 export const MAX_BATCH_STEPS = 10
@@ -29,7 +32,19 @@ function toNativeBatchStep(step: BatchStepSpec): Record<string, unknown> | null 
   if (cmd === 'capture') {
     return { cmd: 'capture', maxDim: 1440, quality: 0.88 }
   }
-  return { ...step, cmd }
+  const mapped: Record<string, unknown> = { ...step, cmd }
+  if (typeof step.x === 'number' && typeof step.y === 'number' && (step.x > 0 || step.y > 0)) {
+    const pt = mapCapturePointToScreen(step.x, step.y)
+    mapped.x = pt.x
+    mapped.y = pt.y
+  }
+  if (cmd === 'mouse_drag' && Array.isArray(step.path)) {
+    mapped.path = (step.path as Array<{ x: number; y: number }>).map((p) => {
+      const pt = mapCapturePointToScreen(p.x, p.y)
+      return { x: pt.x, y: pt.y }
+    })
+  }
+  return mapped
 }
 
 export interface BatchStepSpec {
@@ -69,6 +84,18 @@ export async function doBatchActions(
   const nativeSteps = rawSteps.map((s) => (s && typeof s === 'object' ? toNativeBatchStep(s as BatchStepSpec) : null))
   if (desktopEngineBridge.ready && nativeSteps.every((s): s is Record<string, unknown> => s !== null)) {
     try {
+      // 同步全屏四边泛光 + 独立虚拟光标到原生连招的目标坐标（此前快路径漏了 Overlay 视觉反馈）
+      const lastPointStep = [...nativeSteps].reverse().find((s) => typeof s.x === 'number' && typeof s.y === 'number')
+      void computerOverlay.emitAction({
+        actionLabel: `极速连招 (${nativeSteps.length} 步)`,
+        cursorTag: '连招执行',
+        mode: 'turbo',
+        x: typeof lastPointStep?.x === 'number' ? lastPointStep.x : undefined,
+        y: typeof lastPointStep?.y === 'number' ? lastPointStep.y : undefined,
+        coordSpace: 'physical',
+        click: nativeSteps.some((s) => s.cmd === 'mouse_click'),
+      })
+
       const res = await desktopEngineBridge.command<{
         ok: boolean
         completed: number
@@ -79,14 +106,22 @@ export async function doBatchActions(
       const results = res.results ?? []
       let shot: string | undefined
       for (const r of results) {
-        if (typeof r.screenshot === 'string' && r.screenshot) shot = r.screenshot
+        if (typeof r.screenshot === 'string' && r.screenshot) {
+          shot = r.screenshot
+          if (typeof r.width === 'number' && typeof r.height === 'number') {
+            await recordFullScreenCapture(r.width, r.height)
+          }
+        }
       }
       // 若连招最后一步不含截屏，顺手拉取一帧变化稳定画面供模型验收
       if (!shot) {
         const cap = await desktopEngineBridge
-          .command<{ screenshot?: string }>('wait_change', { timeoutMs: 500, maxDim: 1440, quality: 0.88 }, 2_500)
+          .command<{ width?: number; height?: number; screenshot?: string }>('wait_change', { timeoutMs: 500, maxDim: 1440, quality: 0.88 }, 2_500)
           .catch(() => null)
-        if (cap?.screenshot) shot = cap.screenshot
+        if (cap?.screenshot) {
+          shot = cap.screenshot
+          if (cap.width && cap.height) await recordFullScreenCapture(cap.width, cap.height)
+        }
       }
       const summaryLines = [
         `## ⚡ 原生极速连招完成 (${res.completed}/${rawSteps.length} 步 · ${res.elapsedMs ?? 0}ms)`,
@@ -110,7 +145,7 @@ export async function doBatchActions(
     } catch (e) {
       const errMsg = (e as Error).message || ''
       // 用户物理接管或双 Esc 硬急停：立即尊重中止，严禁降级续跑
-      if (/emergency_stop|user_takeover|已被中断|modifier_held/i.test(errMsg)) {
+      if (isSafetyInterruptError(e)) {
         return {
           toolCallId: toolCall.id,
           toolName: 'computer_use',

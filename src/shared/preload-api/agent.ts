@@ -67,8 +67,10 @@ export const agentApi = {
       ipcRenderer.invoke('agent-system:a2a:discover', baseUrl),
     stopInstance: (id: string): Promise<{ success: boolean }> =>
       ipcRenderer.invoke('agent-system:instances:stop', id),
-    approveInstance: (instanceId: string, reqId: string, allow: boolean): Promise<{ success: boolean }> =>
-      ipcRenderer.invoke('agent-system:instances:approve', instanceId, reqId, allow),
+    approveInstance: (instanceId: string, reqId: string, allow: boolean, trustSession?: boolean): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('agent-system:instances:approve', instanceId, reqId, allow, trustSession),
+    approveAllInstances: (allow: boolean, trustAll?: boolean): Promise<{ success: boolean; count: number }> =>
+      ipcRenderer.invoke('agent-system:instances:approveAll', allow, trustAll),
     getWebhookInfo: (): Promise<{ url: string; token: string; running: boolean }> =>
       ipcRenderer.invoke('agent-system:webhook:info'),
     rotateWebhookToken: (): Promise<{ url: string; token: string }> =>

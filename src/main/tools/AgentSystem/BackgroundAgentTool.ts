@@ -17,12 +17,19 @@ import { teamOrchestrator } from '@main/AgentSystem/TeamOrchestrator'
 import { wideSwarmEngine } from '@main/AgentSystem/WideSwarmEngine'
 import { discoverA2aAgent } from '@main/AgentSystem/A2aClient'
 import type {
+  AgentApprovalPolicy,
   AgentComputerUseMode,
   AgentExecutionTarget,
   AgentMode,
   AgentRolePreset,
   AgentTeamStrategy,
 } from '@shared/agent-definition'
+
+function mapInheritedApprovalPolicy(level: ToolContext['autoModeLevel']): AgentApprovalPolicy | undefined {
+  if (level === 'yolo') return 'yolo'
+  if (level === 'safe') return 'safe'
+  return undefined
+}
 
 export class BackgroundAgentTool implements Tool {
   readonly definition: ToolDefinition = {
@@ -33,7 +40,8 @@ export class BackgroundAgentTool implements Tool {
       '- dispatch: 动态派发单个重型子 Agent（rolePreset="explorer"|"worker"|"critic"、Worktree 自动隔离）\n' +
       '- team: 启动多 Agent 协作编排（strategy: "pipeline" | "parallel" | "dag" | "best_of_n"；最多 12 步；支持 dependsOn / a2aEndpoint）\n' +
       '- wide_swarm: 【百路宽域 Map-Reduce】一次扇出最多 100 个轻量只读子任务并行调研/解析/对比（如调研 50 家竞品或批审 80 份条目），20 并发流控并汇总成结构化总表\n' +
-      '- wide_retry: 仅精准重试 wide_swarm 中的失败条目\n' +
+      '- wide_retry: 仅精准重试 wide_swarm 中的失败或未完成条目\n' +
+      '- wait: 阻塞等待指定 instanceId（支持 ins_* / team_* / wide_*）执行完毕并直接拿到汇总产出（严禁使用 terminal_exec sleep 轮询！）\n' +
       '- steer / resume: 向运行中实例实时纠偏 / 唤醒已完成实例原地续跑\n' +
       '- a2a_discover / status / stop: 探测外部 A2A Agent / 查进度 / 中止',
     parameters: {
@@ -42,7 +50,7 @@ export class BackgroundAgentTool implements Tool {
         action: {
           type: 'string',
           description: '操作类型',
-          enum: ['list', 'dispatch', 'team', 'wide_swarm', 'wide_retry', 'steer', 'resume', 'a2a_discover', 'status', 'stop'],
+          enum: ['list', 'dispatch', 'team', 'wide_swarm', 'wide_retry', 'wait', 'steer', 'resume', 'a2a_discover', 'status', 'stop'],
         },
         agentId: { type: 'string', description: 'dispatch 时可选：目标角色 ID 或名称（留空则按 rolePreset 自动匹配）' },
         rolePreset: {
@@ -66,7 +74,7 @@ export class BackgroundAgentTool implements Tool {
           enum: ['local', 'remote-host'],
         },
         workspacePath: { type: 'string', description: 'dispatch / team 时可选指定工作区目录' },
-        waitForResult: { type: 'boolean', description: 'dispatch / team 时是否等待完成并直接返回结果（默认 false 异步）' },
+        waitForResult: { type: 'boolean', description: 'dispatch / team 时是否等待完成并直接返回汇总结果（若需根据结果回答用户，请务必设为 true，禁止用 sleep 轮询）' },
         title: { type: 'string', description: 'team 协作编排标题' },
         strategy: {
           type: 'string',
@@ -141,6 +149,7 @@ export class BackgroundAgentTool implements Tool {
             useWorktree: typeof toolCall.arguments.useWorktree === 'boolean' ? toolCall.arguments.useWorktree : undefined,
             task,
             mode: (context?.mode as AgentMode | undefined) ?? 'coding',
+            approvalPolicy: mapInheritedApprovalPolicy(context?.autoModeLevel),
             workspacePath: typeof toolCall.arguments.workspacePath === 'string' ? toolCall.arguments.workspacePath : undefined,
             executionTarget: toolCall.arguments.executionTarget as AgentExecutionTarget | undefined,
             computerUseMode: toolCall.arguments.computerUseMode as AgentComputerUseMode | undefined,
@@ -158,7 +167,11 @@ export class BackgroundAgentTool implements Tool {
             )
           }
 
-          const finished = await agentSystemStore.waitForInstance(res.instance.id)
+          const finished = await agentSystemStore.waitForInstance(res.instance.id, 600_000, signal)
+          if (signal?.aborted) {
+            agentSystemStore.stopInstance(res.instance.id)
+            return this.err(toolCall.id, '用户已中止，已同步停止后台子 Agent')
+          }
           if (!finished) return this.err(toolCall.id, '等待实例结果超时')
           if (finished.status !== 'completed') {
             return this.err(toolCall.id, `子 Agent ${finished.id} 失败：${finished.error || finished.status}`)
@@ -187,6 +200,8 @@ export class BackgroundAgentTool implements Tool {
             {
               title: String(toolCall.arguments.title || 'Swarm 协作编排'),
               strategy,
+              mode: (context?.mode as AgentMode | undefined) ?? 'coding',
+              approvalPolicy: mapInheritedApprovalPolicy(context?.autoModeLevel),
               workspacePath: typeof toolCall.arguments.workspacePath === 'string' ? toolCall.arguments.workspacePath : undefined,
               steps: rawSteps as Array<{
                 id?: string
@@ -202,8 +217,10 @@ export class BackgroundAgentTool implements Tool {
               }>,
             },
             wait,
+            signal,
           )
           if (!res.success || !res.run) return this.err(toolCall.id, res.message || '协作编排启动失败')
+          if (wait && signal?.aborted) return this.err(toolCall.id, '用户已中止，已同步停止协作编排')
           if (!wait) {
             return this.ok(
               toolCall.id,
@@ -234,8 +251,10 @@ export class BackgroundAgentTool implements Tool {
               model: typeof toolCall.arguments.model === 'string' ? toolCall.arguments.model : undefined,
             },
             wait,
+            signal,
           )
           if (!res.success || !res.run) return this.err(toolCall.id, res.message || '宽域扇出启动失败')
+          if (wait && signal?.aborted) return this.err(toolCall.id, '用户已中止，已同步停止百路宽域集群')
           if (!wait) {
             return {
               toolCallId: toolCall.id,
@@ -257,10 +276,30 @@ export class BackgroundAgentTool implements Tool {
         case 'wide_retry': {
           const id = String(toolCall.arguments.instanceId || '').trim()
           if (!id) return this.err(toolCall.id, 'wide_retry 需要 instanceId（wideRunId）')
-          const res = await wideSwarmEngine.retryFailed(id, toolCall.arguments.waitForResult === true)
+          const res = await wideSwarmEngine.retryFailed(id, toolCall.arguments.waitForResult === true, signal)
           return res.success
-            ? this.ok(toolCall.id, `🔁 已针对宽域任务 \`${id}\` 精准重试 ${res.retried} 个失败条目。`)
+            ? this.ok(toolCall.id, `🔁 已针对宽域任务 \`${id}\` 精准重试 ${res.retried} 个失败/未完成条目。`)
             : this.err(toolCall.id, res.message || '重试失败')
+        }
+
+        case 'wait': {
+          const id = String(toolCall.arguments.instanceId || '').trim()
+          if (!id) return this.err(toolCall.id, 'wait 需要 instanceId（支持 ins_* / team_* / wide_*）')
+          if (id.startsWith('wide_')) {
+            const run = await wideSwarmEngine.waitForRun(id, signal)
+            if (!run) return this.err(toolCall.id, `未找到宽域任务：${id}`)
+            return this.ok(toolCall.id, run.summaryMarkdown || `宽域任务 \`${run.id}\` 当前状态：${run.status}`)
+          }
+          if (id.startsWith('team_')) {
+            const team = await teamOrchestrator.waitForRun(id, signal)
+            if (!team) return this.err(toolCall.id, `未找到团队编排：${id}`)
+            return this.ok(toolCall.id, `✅ Swarm 协作编排（\`${team.id}\` · ${team.status}）：\n\n${team.summary || '(无汇总)'}`)
+          }
+          const finished = await agentSystemStore.waitForInstance(id, 600_000, signal)
+          if (!finished) return this.err(toolCall.id, `未找到实例或等待超时：${id}`)
+          return finished.status === 'completed'
+            ? this.ok(toolCall.id, `✅ 子 Agent（${finished.agentName}）已完成：\n\n${finished.resultPreview || '(无正文)'}`)
+            : this.err(toolCall.id, `子 Agent ${finished.id} 未完成：${finished.error || finished.status}`)
         }
 
         case 'steer': {
@@ -278,7 +317,11 @@ export class BackgroundAgentTool implements Tool {
           const res = await agentSystemStore.resumeInstance(id, msg)
           if (!res.success || !res.instance) return this.err(toolCall.id, res.message || '唤醒续跑失败')
           if (toolCall.arguments.waitForResult === true) {
-            const finished = await agentSystemStore.waitForInstance(res.instance.id)
+            const finished = await agentSystemStore.waitForInstance(res.instance.id, 600_000, signal)
+            if (signal?.aborted) {
+              agentSystemStore.stopInstance(res.instance.id)
+              return this.err(toolCall.id, '用户已中止续跑')
+            }
             if (!finished) return this.err(toolCall.id, '等待续跑结果超时')
             return finished.status === 'completed'
               ? this.ok(toolCall.id, `✅ 续跑完成（${finished.agentName}）：\n\n${finished.resultPreview || '(无正文)'}`)
@@ -332,6 +375,12 @@ export class BackgroundAgentTool implements Tool {
             return wRes.success
               ? this.ok(toolCall.id, `已中止百路宽域任务：${id}`)
               : this.err(toolCall.id, `未找到运行中的宽域任务：${id}`)
+          }
+          if (id.startsWith('team_')) {
+            const tRes = teamOrchestrator.stopRun(id)
+            return tRes.success
+              ? this.ok(toolCall.id, `已中止协作编排及其子实例：${id}`)
+              : this.err(toolCall.id, `未找到运行中的协作编排：${id}`)
           }
           const res = agentSystemStore.stopInstance(id)
           return res.success

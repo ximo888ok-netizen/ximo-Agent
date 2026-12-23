@@ -104,13 +104,14 @@ async function executeActiveCalls(
       }
     }
 
+    const timeoutMs = tc.name === 'background_agent' ? 600_000 : TOOL_EXEC_TIMEOUT_MS
     const toolResult = await withToolTimeout(
       tool.execute(tc, onChunk, signal, context),
-      TOOL_EXEC_TIMEOUT_MS,
+      timeoutMs,
       () => ({
         toolCallId: tc.id, toolName: tc.name,
         content: '', success: false,
-        error: `工具执行超时（超过 ${TOOL_EXEC_TIMEOUT_MS / 1000}s 无响应），已自动中断以避免卡死`
+        error: `工具执行超时（超过 ${timeoutMs / 1000}s 无响应），已自动中断以避免卡死`
       })
     )
     return { tc, result: toolResult }

@@ -57,6 +57,7 @@ const MAX_WIDE_RUNS = 15
 class WideSwarmEngineImpl {
   private runs: WideSwarmRun[] = []
   private controllers = new Map<string, AbortController>()
+  private runPromises = new Map<string, Promise<void>>()
 
   private pushUpdate(run?: WideSwarmRun): void {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -87,10 +88,31 @@ class WideSwarmEngineImpl {
     return { success: true }
   }
 
-  /** 启动一次百路宽域扇出任务（支持 waitForCompletion 同步汇总或异步流式推送） */
+  /** 等待已启动的宽域任务完成（供 background_agent wait 动作使用） */
+  async waitForRun(id: string, signal?: AbortSignal): Promise<WideSwarmRun | undefined> {
+    const p = this.runPromises.get(id)
+    if (!p) return this.getRun(id)
+    if (!signal) {
+      await p
+      return this.getRun(id)
+    }
+    if (signal.aborted) return this.getRun(id)
+    await new Promise<void>((resolve) => {
+      const onAbort = (): void => resolve()
+      signal.addEventListener('abort', onAbort, { once: true })
+      void p.finally(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
+    return this.getRun(id)
+  }
+
+  /** 启动一次百路宽域扇出任务（支持 waitForCompletion 同步汇总、signal 联动中止） */
   async startRun(
     draft: WideSwarmDraft,
-    waitForCompletion = true
+    waitForCompletion = true,
+    signal?: AbortSignal,
   ): Promise<{ success: boolean; run?: WideSwarmRun; message?: string }> {
     const cleanItems = (draft.items ?? []).map((x) => String(x || '').trim()).filter(Boolean)
     if (cleanItems.length === 0) {
@@ -135,22 +157,34 @@ class WideSwarmEngineImpl {
     this.pushUpdate(run)
 
     const exec = this.executeIndices(run, run.items.map((i) => i.index))
+    this.runPromises.set(run.id, exec)
+    const onParentAbort = (): void => { this.stopRun(run.id) }
+    if (waitForCompletion && signal) {
+      if (signal.aborted) onParentAbort()
+      else signal.addEventListener('abort', onParentAbort, { once: true })
+    }
     if (waitForCompletion) {
-      await exec
+      try {
+        await exec
+      } finally {
+        signal?.removeEventListener('abort', onParentAbort)
+      }
     } else {
       void exec
     }
     return { success: true, run }
   }
 
-  /** 仅精准重试失败条目（不重跑已成功条目） */
-  async retryFailed(runId: string, waitForCompletion = false): Promise<{ success: boolean; retried: number; message?: string }> {
+  /** 精准重试失败项与中断残留项（绝不重跑已成功条目） */
+  async retryFailed(runId: string, waitForCompletion = false, signal?: AbortSignal): Promise<{ success: boolean; retried: number; message?: string }> {
     const run = this.getRun(runId)
     if (!run) return { success: false, retried: 0, message: `未找到宽域任务 ${runId}` }
     if (this.controllers.has(runId)) return { success: false, retried: 0, message: '该宽域任务仍在运行中' }
 
-    const failedIndices = run.items.filter((i) => i.status === 'error').map((i) => i.index)
-    if (failedIndices.length === 0) return { success: true, retried: 0, message: '无失败条目需要重试' }
+    const failedIndices = run.items
+      .filter((i) => i.status === 'error' || i.status === 'queued')
+      .map((i) => i.index)
+    if (failedIndices.length === 0) return { success: true, retried: 0, message: '无失败或未完成条目需要重试' }
 
     for (const idx of failedIndices) {
       run.items[idx].status = 'queued'
@@ -161,8 +195,21 @@ class WideSwarmEngineImpl {
     this.pushUpdate(run)
 
     const exec = this.executeIndices(run, failedIndices)
-    if (waitForCompletion) await exec
-    else void exec
+    this.runPromises.set(run.id, exec)
+    const onParentAbort = (): void => { this.stopRun(run.id) }
+    if (waitForCompletion && signal) {
+      if (signal.aborted) onParentAbort()
+      else signal.addEventListener('abort', onParentAbort, { once: true })
+    }
+    if (waitForCompletion) {
+      try {
+        await exec
+      } finally {
+        signal?.removeEventListener('abort', onParentAbort)
+      }
+    } else {
+      void exec
+    }
     return { success: true, retried: failedIndices.length }
   }
 
@@ -205,7 +252,7 @@ class WideSwarmEngineImpl {
           ? run.promptTemplate.replace(/\{\{item\}\}/g, item.label)
           : `${run.promptTemplate}\n\n当前处理对象：${item.label}`
 
-        const body: Record<string, unknown> = {
+        const baseBody: Record<string, unknown> = {
           model: run.model,
           messages: [
             { role: 'system', content: systemPrompt },
@@ -215,12 +262,16 @@ class WideSwarmEngineImpl {
           max_tokens: 4096,
         }
         if (provider.capabilities.sendReasoningParams) {
-          body.thinking = { type: 'enabled' }
-          body.reasoning_effort = 'high'
-          if (run.model === DS_MODEL_FLASH) body.top_p = 0.95
+          if (provider.isDeepSeek) {
+            baseBody.thinking = { type: 'enabled' }
+            baseBody.reasoning_effort = 'high'
+            if (run.model === DS_MODEL_FLASH) baseBody.top_p = 0.95
+          } else {
+            baseBody.reasoning_effort = 'high'
+          }
         }
         if (run.enableWebSearch) {
-          body.tools = [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]
+          baseBody.tools = [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]
         }
 
         const itemCtrl = new AbortController()
@@ -229,27 +280,62 @@ class WideSwarmEngineImpl {
         controller.signal.addEventListener('abort', onRunAbort, { once: true })
 
         try {
-          const resp = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
-            },
-            body: JSON.stringify(body),
-            signal: itemCtrl.signal,
-          })
-
-          if (!resp.ok) {
-            const errTxt = await resp.text().catch(() => '')
-            throw new Error(`HTTP ${resp.status}: ${errTxt.slice(0, 180)}`)
-          }
-
-          const data = (await resp.json()) as {
+          let reqBody = { ...baseBody }
+          let lastErr: Error | null = null
+          let respData: {
             choices?: Array<{ message?: { content?: string } }>
             usage?: { total_tokens?: number }
+          } | null = null
+
+          // 对 429 / 5xx 限流与瞬时波动自动退避重试（最多 2 次）；对第三方不支持 thinking/reasoning_effort 的 400 自动剥离降级重试
+          for (let attempt = 0; attempt <= 2; attempt++) {
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
+              },
+              body: JSON.stringify(reqBody),
+              signal: itemCtrl.signal,
+            })
+
+            if (resp.ok) {
+              respData = (await resp.json()) as {
+                choices?: Array<{ message?: { content?: string } }>
+                usage?: { total_tokens?: number }
+              }
+              lastErr = null
+              break
+            }
+
+            const errTxt = await resp.text().catch(() => '')
+            lastErr = new Error(`HTTP ${resp.status}: ${errTxt.slice(0, 180)}`)
+
+            if (resp.status === 400 && /thinking|reasoning_effort|top_p/i.test(errTxt) && ('thinking' in reqBody || 'reasoning_effort' in reqBody)) {
+              const stripped = { ...reqBody }
+              delete stripped.thinking
+              delete stripped.reasoning_effort
+              reqBody = stripped
+              continue
+            }
+
+            if ((resp.status === 429 || resp.status >= 500) && attempt < 2 && !itemCtrl.signal.aborted) {
+              const retryAfter = Number(resp.headers.get('retry-after'))
+              const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+                ? Math.min(15_000, retryAfter * 1000)
+                : Math.min(8000, 1000 * (attempt + 1) * (attempt + 1) + Math.random() * 500)
+              await new Promise<void>((r) => {
+                const t = setTimeout(r, delayMs)
+                itemCtrl.signal.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true })
+              })
+              continue
+            }
+            break
           }
-          const content = (data.choices?.[0]?.message?.content || '').trim()
-          const toks = Number(data.usage?.total_tokens) || 0
+
+          if (!respData) throw lastErr || new Error('请求失败')
+          const content = (respData.choices?.[0]?.message?.content || '').trim()
+          const toks = Number(respData.usage?.total_tokens) || 0
           item.output = content || '(空输出)'
           item.tokens = toks
           item.status = 'completed'
@@ -282,6 +368,7 @@ class WideSwarmEngineImpl {
       run.summaryMarkdown = this.buildSummaryMarkdown(run)
     } finally {
       this.controllers.delete(run.id)
+      this.runPromises.delete(run.id)
       throttledPush(true)
     }
   }

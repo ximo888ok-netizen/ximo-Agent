@@ -10,7 +10,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, copyFileSync } from 'fs'
+import { existsSync, copyFileSync, statSync } from 'fs'
 import { access, constants as fsConstants, mkdir } from 'fs/promises'
 import { dirname, join } from 'path'
 import { app } from 'electron'
@@ -164,11 +164,24 @@ class DesktopEngineBridge {
     child.unref()
   }
 
+  private rejectAllPending(reason: string): void {
+    if (this.pending.size === 0) return
+    const err = new Error(reason)
+    for (const req of this.pending.values()) {
+      clearTimeout(req.timer)
+      req.reject(err)
+    }
+    this.pending.clear()
+  }
+
   private async doStart(): Promise<boolean> {
     const installed = await this.isInstalled()
     if (!installed) {
       const deployed = await this.autoDeploy()
       if (!deployed) return false
+    } else {
+      // 版本同步：若安装包内置了更新版本或不同体积的 prebuilt 二进制，启动前自动覆盖升级
+      this.syncPrebuiltIfNewer()
     }
 
     await mkdir(dirname(DESKTOP_ENGINE_PATH), { recursive: true })
@@ -190,6 +203,7 @@ class DesktopEngineBridge {
       if (this.child === child) {
         this.child = undefined
         this._ready = false
+        this.rejectAllPending(`桌面引擎意外退出 (code=${code})`)
       }
     })
     child.on('error', (err) => {
@@ -197,6 +211,7 @@ class DesktopEngineBridge {
       if (this.child === child) {
         this.child = undefined
         this._ready = false
+        this.rejectAllPending(`桌面引擎进程异常: ${err.message}`)
       }
     })
 
@@ -221,6 +236,19 @@ class DesktopEngineBridge {
     } catch {
       return false
     }
+  }
+
+  private syncPrebuiltIfNewer(): void {
+    try {
+      const src = this.resolvePrebuiltPath()
+      if (!src || src === DESKTOP_ENGINE_PATH) return
+      const srcStat = statSync(src)
+      const dstStat = statSync(DESKTOP_ENGINE_PATH)
+      if (srcStat.size !== dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs + 1000) {
+        copyFileSync(src, DESKTOP_ENGINE_PATH)
+        console.log('[desktop-engine] 已自动同步新版原生桌面引擎二进制')
+      }
+    } catch { /* 旧二进制可能正被其他实例占用，忽略升级不阻断启动 */ }
   }
 
   private async autoDeploy(): Promise<boolean> {

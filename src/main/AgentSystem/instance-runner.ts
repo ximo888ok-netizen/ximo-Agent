@@ -31,7 +31,7 @@ import type { ApiMessage, ChatRequest, ModelId, StreamChunk, ToolContext } from 
 /** 只读探索员（explorer）与红队裁判（critic）允许使用的零副作用工具白名单 */
 const READ_ONLY_SWARM_TOOLS = new Set([
   'file_read', 'file_list', 'file_search', 'project_context', 'project_index',
-  'code_lsp', 'repo_map', 'code_lint', 'dependency_check',
+  'code_lsp', 'repo_map', 'code_lint', 'code_review', 'dependency_check',
   'web_search', 'web_fetch', 'web_cache', 'web_research',
   'browser_navigate', 'browser_screenshot', 'browser_get_content', 'browser_network', 'webmcp_bridge',
   'doc_parse', 'data_analyst', 'ptc_exec', 'vision_analyze', 'knowledge', 'todo_write',
@@ -104,7 +104,22 @@ export async function runLocalInstance(
   const rolePreset: AgentRolePreset = options?.rolePreset ?? instance.rolePreset ?? 'general'
   const mode: AgentMode = def.mode ?? 'office'
   const cuMode = resolveComputerUseMode(def)
-  const approvalPolicy = resolveApprovalPolicy(def)
+
+  // 审批策略智能继承：
+  // 1. 优先继承主对话/全局更宽松的审批等级（例如主对话已开「完全访问 yolo」或「自动审批 safe」时，子 Agent 自动放行不再反复弹窗）
+  // 2. 兼容旧版 agents.json（无 approvalPolicy 字段的旧定义默认按 safe 放行常规读写与构建测试，仅拦破坏性操作）
+  const POLICY_RANK: Record<'ask' | 'safe' | 'yolo', number> = { ask: 0, safe: 1, yolo: 2 }
+  const defPolicy: 'ask' | 'safe' | 'yolo' = def.approvalPolicy
+    ? resolveApprovalPolicy(def)
+    : (def.autoApprove ? 'yolo' : 'safe')
+  const globalPolicy: 'ask' | 'safe' | 'yolo' = (settings.yoloMode || settings.defaultAutoModeLevel === 'yolo')
+    ? 'yolo'
+    : settings.defaultAutoModeLevel === 'safe'
+      ? 'safe'
+      : 'ask'
+  const approvalPolicy: 'ask' | 'safe' | 'yolo' =
+    POLICY_RANK[globalPolicy] >= POLICY_RANK[defPolicy] ? globalPolicy : defPolicy
+
   const isBuiltInDeepSeek = !settings.activeProviderId || settings.activeProviderId === 'deepseek'
 
   // Swarm v3 角色智能配脑：
@@ -233,7 +248,7 @@ export async function runLocalInstance(
     thinkingMode: reasoningEffort !== 'off',
     reasoningEffort,
     temperature: settings.temperature ?? 0.7,
-    maxTokens: settings.maxTokens ?? 16384,
+    maxTokens: settings.maxTokens || 32768,
     messages: initialMessages,
     tools: toolDefs,
     sessionId: instance.conversationId,

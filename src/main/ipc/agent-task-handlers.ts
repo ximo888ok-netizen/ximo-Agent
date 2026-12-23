@@ -123,9 +123,13 @@ export function registerAgentTaskHandlers(): void {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
     return agentSystemStore.stopInstance(id)
   })
-  ipcMain.handle('agent-system:instances:approve', async (_event, instanceId: string, reqId: string, allow: boolean) => {
+  ipcMain.handle('agent-system:instances:approve', async (_event, instanceId: string, reqId: string, allow: boolean, trustSession?: boolean) => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')
-    return agentSystemStore.respondApproval(String(instanceId), String(reqId), !!allow)
+    return agentSystemStore.respondApproval(String(instanceId), String(reqId), !!allow, !!trustSession)
+  })
+  ipcMain.handle('agent-system:instances:approveAll', async (_event, allow: boolean, trustAll?: boolean) => {
+    const { agentSystemStore } = await import('@main/AgentSystemStore')
+    return agentSystemStore.approveAllPending(!!allow, !!trustAll)
   })
   ipcMain.handle('agent-system:webhook:info', async () => {
     const { agentSystemStore } = await import('@main/AgentSystemStore')

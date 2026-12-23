@@ -38,6 +38,8 @@ const CHANGE_THRESHOLD: f64 = 1.5;
 pub struct CapturedFrame {
     pub width: u32,
     pub height: u32,
+    pub source_width: u32,
+    pub source_height: u32,
     pub jpeg_b64: String,
     pub diff_score: f64,
     pub unchanged: bool,
@@ -155,6 +157,8 @@ impl CaptureState {
         Ok(CapturedFrame {
             width: out_w,
             height: out_h,
+            source_width: w,
+            source_height: h,
             jpeg_b64: format!("data:image/jpeg;base64,{}", B64.encode(&jpeg)),
             diff_score: (diff_score * 100.0).round() / 100.0,
             unchanged,

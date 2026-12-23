@@ -26,10 +26,11 @@ export class InstanceRegistry {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed)) {
         this.instances = parsed
-        // 上次会话遗留的 running/queued 标记为中断
+        // 上次会话遗留的 running/queued/awaiting_approval 标记为中断，避免重启后残留死锁审批卡
         for (const ins of this.instances) {
-          if (ins.status === 'running' || ins.status === 'queued') {
+          if (ins.status === 'running' || ins.status === 'queued' || ins.status === 'awaiting_approval') {
             ins.status = 'error'
+            ins.pendingApproval = undefined
             ins.error = '应用退出导致执行中断'
             ins.finishedAt = ins.startedAt
           }
@@ -40,15 +41,17 @@ export class InstanceRegistry {
   }
 
   async saveInstances(): Promise<void> {
-    // running 的排前面，再按开始时间倒序；超出保留条数的只裁剪已结束的
+    const isActive = (s: AgentInstance['status']): boolean =>
+      s === 'running' || s === 'awaiting_approval' || s === 'queued'
+    // 活跃状态排前面，再按开始时间倒序；超出保留条数的只裁剪已结束的
     this.instances.sort((a, b) => {
-      if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1
+      if (isActive(a.status) !== isActive(b.status)) return isActive(a.status) ? -1 : 1
       return b.startedAt - a.startedAt
     })
     if (this.instances.length > MAX_INSTANCE_RECORDS) {
-      const running = this.instances.filter((i) => i.status === 'running')
-      const ended = this.instances.filter((i) => i.status !== 'running').slice(0, MAX_INSTANCE_RECORDS - running.length)
-      this.instances = [...running, ...ended]
+      const active = this.instances.filter((i) => isActive(i.status))
+      const ended = this.instances.filter((i) => !isActive(i.status)).slice(0, Math.max(0, MAX_INSTANCE_RECORDS - active.length))
+      this.instances = [...active, ...ended]
     }
     await writeFile(agentInstancesFile, JSON.stringify(this.instances, null, 2), 'utf-8').catch(() => {})
   }
